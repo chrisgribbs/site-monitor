@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Site Monitor</title>
+<link rel="stylesheet" href="dashboard.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="root"></div>
+
+<dialog id="settings">
+  <form id="settingsForm" method="dialog">
+    <h2>Settings</h2>
+    <p class="hint">Keys are encrypted on this PC with your Windows account. Leave a key box empty to keep the saved key.</p>
+
+    <h3>Sites</h3>
+    <div id="siteRows"></div>
+    <button type="button" id="addSite" class="ghost">+ Add site</button>
+
+    <div class="two">
+      <label>Check every (minutes)<input id="interval" type="number" min="1" max="60" required></label>
+      <label>Online dashboard site
+        <select id="hub"></select>
+        <span class="hint">The app sends a summary (no keys) to this WordPress site after each check. View it in that site's admin under <b>Site Monitor</b>.</span>
+      </label>
+    </div>
+
+    <label>UptimeRobot read-only API key <span class="hint">(optional – adds 24/7 uptime history while this PC is off)</span>
+      <input id="uptimeKey" type="password" autocomplete="off" spellcheck="false"></label>
+
+    <label class="check"><input id="notify" type="checkbox"> Show Windows notifications (site down/up, new updates, SSL expiring)</label>
+    <label class="check"><input id="startAtLogin" type="checkbox"> Start Site Monitor when Windows starts (runs in the tray)</label>
+
+    <div class="row">
+      <button value="cancel" class="ghost" formnovalidate>Cancel</button>
+      <button value="save" class="primary">Save and check now</button>
+    </div>
+  </form>
+</dialog>
+
+<template id="siteRow">
+  <div class="siterow">
+    <input class="sname" placeholder="Name" aria-label="Site name">
+    <input class="sdomain" placeholder="example.com" aria-label="Domain" spellcheck="false">
+    <input class="skey" type="password" placeholder="Reporter key" aria-label="Reporter key" autocomplete="off" spellcheck="false">
+    <button type="button" class="ghost del" aria-label="Remove site">✕</button>
+  </div>
+</template>
+
+<script src="dashboard.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

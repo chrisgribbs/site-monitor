@@ -1,0 +1,284 @@
+'use strict';
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, safeStorage, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const M = require('./monitor');
+
+/* Auto-update from GitHub releases (chrisgribbs/site-monitor). */
+let autoUpdater = null;
+try { ({ autoUpdater } = require('electron-updater')); } catch (e) { /* not packaged */ }
+let updateInfo = { status: 'idle', version: null, error: null };
+function setupUpdates() {
+  if (!autoUpdater || !app.isPackaged) return;
+  if (process.env.PORTABLE_EXECUTABLE_FILE) { updateInfo = { status: 'portable' }; return; } // portable build: updates come from the installer version
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-available', i => { updateInfo = { status: 'downloading', version: i.version }; send(); });
+  autoUpdater.on('update-not-available', () => { updateInfo = { status: 'current', version: null }; send(); });
+  autoUpdater.on('update-downloaded', i => {
+    updateInfo = { status: 'ready', version: i.version }; send();
+    notify('Site Monitor update ready', `Version ${i.version} installs when you restart the app.`);
+  });
+  autoUpdater.on('error', e => { updateInfo = { status: 'error', error: String(e && e.message || e).slice(0, 200) }; send(); });
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 6 * 60 * 60 * 1000);
+}
+
+app.setAppUserModelId('au.evolation.sitemonitor');
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+
+const DATA = () => app.getPath('userData');
+const CFG_FILE = () => path.join(DATA(), 'config.json');
+const STATE_FILE = () => path.join(DATA(), 'state.json');
+
+const DEFAULT_SITES = [
+  { name: 'Chris Gribble', domain: 'chrisgribble.com' },
+  { name: 'Tyndale – Evolation', domain: 'tyndale.evolation.edu.au' },
+  { name: 'Evolation', domain: 'evolation.edu.au' },
+  { name: 'Evolation Students', domain: 'students.evolation.com.au' }
+];
+
+let cfg = { sites: DEFAULT_SITES.map(s => ({ ...s, key: '' })), intervalMin: 5, uptimeKey: '', hub: '', notify: true, startAtLogin: true };
+let state = { sites: {}, online: true, lastCycle: 0, lastSync: 0, syncError: null, uptimeError: null };
+let win = null, tray = null, timer = null, running = false, quitting = false;
+
+/* ---------- secrets: encrypted with Windows DPAPI via safeStorage ---------- */
+const enc = s => {
+  if (!s) return '';
+  try { if (safeStorage.isEncryptionAvailable()) return { e: safeStorage.encryptString(s).toString('base64') }; } catch (e) {}
+  return s;
+};
+const dec = v => {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  try { return safeStorage.decryptString(Buffer.from(v.e, 'base64')); } catch (e) { return ''; }
+};
+
+function loadCfg() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CFG_FILE(), 'utf8'));
+    cfg = { ...cfg, ...raw, uptimeKey: dec(raw.uptimeKey), sites: (raw.sites || cfg.sites).map(s => ({ ...s, key: dec(s.key) })) };
+  } catch (e) { /* first run */ }
+}
+function saveCfg() {
+  const out = { ...cfg, uptimeKey: enc(cfg.uptimeKey), sites: cfg.sites.map(s => ({ ...s, key: enc(s.key) })) };
+  fs.mkdirSync(DATA(), { recursive: true });
+  fs.writeFileSync(CFG_FILE(), JSON.stringify(out, null, 1));
+}
+function loadState() { try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8')) }; } catch (e) {} }
+function saveState() { try { fs.writeFileSync(STATE_FILE(), JSON.stringify(state)); } catch (e) {} }
+
+function siteState(domain) {
+  if (!state.sites[domain]) state.sites[domain] = { status: 'unknown', history: [], events: [] };
+  return state.sites[domain];
+}
+
+/* ---------- notifications & tray ---------- */
+function notify(title, body) {
+  if (!cfg.notify || !Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: iconPath('icon.png') });
+  n.on('click', showWindow);
+  n.show();
+}
+function iconPath(f) { return path.join(__dirname, '..', 'assets', f); }
+function updateTray() {
+  if (!tray) return;
+  const sites = cfg.sites.map(s => siteState(s.domain));
+  const down = sites.filter(s => s.status === 'down').length;
+  const icon = !state.online ? 'tray-grey.png' : down ? 'tray-red.png' : 'tray-green.png';
+  tray.setImage(nativeImage.createFromPath(iconPath(icon)));
+  tray.setToolTip(!state.online ? 'Site Monitor – no internet on this PC' : down ? `Site Monitor – ${down} site${down > 1 ? 's' : ''} down` : 'Site Monitor – all sites up');
+}
+function send() { if (win && !win.isDestroyed()) win.webContents.send('state', publicState()); updateTray(); }
+
+function publicState() {
+  return {
+    cfg: { ...cfg, uptimeKey: cfg.uptimeKey ? '••••' : '', sites: cfg.sites.map(s => ({ name: s.name, domain: s.domain, hasKey: !!s.key })) },
+    snapshot: buildSnapshot(), syncError: state.syncError, lastSync: state.lastSync, uptimeError: state.uptimeError, running, version: app.getVersion(), update: updateInfo
+  };
+}
+
+/* ---------- the check cycle ---------- */
+const REPORT_EVERY = 30 * 60 * 1000;   // plugin/update data
+const SCAN_EVERY = 24 * 60 * 60 * 1000; // passive security scan
+const HISTORY_MAX = 24 * 60 / 5 * 7;    // about a week at 5-minute checks
+
+async function cycle(opts = {}) {
+  if (running) return;
+  running = true; send();
+  try {
+    state.online = await M.internetOk();
+    if (!state.online) { state.lastCycle = Date.now(); return; }
+
+    const now = Date.now();
+    await Promise.all(cfg.sites.map(async site => {
+      const st = siteState(site.domain);
+      let p = await M.pingSite(site.domain);
+      if (!p.up) { await new Promise(r => setTimeout(r, 10000)); p = await M.pingSite(site.domain); } // confirm before alerting
+      const prev = st.status;
+      st.status = p.up ? 'up' : 'down';
+      st.code = p.code; st.ms = p.ms; st.error = p.error; st.checkedAt = now;
+      st.history.push({ t: now, ms: p.ms, up: p.up });
+      if (st.history.length > HISTORY_MAX) st.history.splice(0, st.history.length - HISTORY_MAX);
+      if (prev !== st.status) {
+        st.since = now;
+        if (prev === 'up' && st.status === 'down') { st.events.unshift({ t: now, type: 'down', detail: p.error }); notify(`${site.name} is DOWN`, `${site.domain} – ${p.error || 'no response'}`); }
+        if (prev === 'down' && st.status === 'up') { st.events.unshift({ t: now, type: 'up' }); notify(`${site.name} is back up`, `${site.domain} responded in ${p.ms} ms`); }
+        st.events = st.events.slice(0, 20);
+      }
+
+      if (opts.full || !st.reportAt || now - st.reportAt > REPORT_EVERY) {
+        const rep = await M.getReport(site.domain, site.key);
+        st.reportAt = now; st.reportError = rep.error || null; st.nokey = !!rep.nokey;
+        if (rep.data) {
+          const before = countUpdates(st.report);
+          st.report = rep.data;
+          const after = countUpdates(st.report);
+          if (before !== null && after > before) notify(`${site.name}: updates waiting`, `${after} update${after > 1 ? 's' : ''} ready to install`);
+        }
+      }
+      if (st.status === 'up' && (opts.full || !st.security || now - st.security.at > SCAN_EVERY)) {
+        const prevGrade = st.security && st.security.grade;
+        st.security = await M.securityScan(site.domain);
+        const c = st.security.cert;
+        if (c && c.days != null && c.days <= 14) notify(`${site.name}: SSL expires soon`, `Certificate expires in ${c.days} days`);
+        if (prevGrade && prevGrade < st.security.grade) notify(`${site.name}: security grade dropped`, `Now ${st.security.grade} (was ${prevGrade})`);
+      }
+    }));
+
+    if (cfg.uptimeKey) {
+      const ur = await M.uptimeRobot(cfg.uptimeKey);
+      state.uptimeError = ur && ur.error ? 'UptimeRobot: ' + ur.error : null;
+      if (ur && ur.monitors) {
+        for (const site of cfg.sites) {
+          const m = ur.monitors.find(x => { try { return new URL(x.url).hostname.replace(/^www\./, '') === site.domain; } catch (e) { return false; } });
+          siteState(site.domain).robot = m ? { uptime30: +m.custom_uptime_ratio, outages: (m.logs || []).filter(l => l.type === 1).slice(0, 3).map(l => ({ t: l.datetime * 1000, dur: l.duration })) } : null;
+        }
+      }
+    } else state.uptimeError = null;
+
+    state.lastCycle = Date.now();
+    await sync();
+  } catch (e) {
+    console.error(e);
+  } finally {
+    running = false; saveState(); send();
+  }
+}
+
+function countUpdates(d) {
+  if (!d) return null;
+  return (d.wordpress && d.wordpress.update ? 1 : 0) + (d.plugins || []).filter(p => p.update).length + (d.themes || []).filter(t => t.update).length;
+}
+
+
+function buildSnapshot() {
+  return {
+    generated: Date.now(), app: app.getVersion(), intervalMin: cfg.intervalMin, online: state.online, lastCycle: state.lastCycle,
+    sites: cfg.sites.map(s => {
+      const st = siteState(s.domain);
+      const day = st.history.filter(h => h.t > Date.now() - 86400000);
+      const d = st.report;
+      return {
+        name: s.name, domain: s.domain, status: st.status, code: st.code, ms: st.ms, error: st.error, checkedAt: st.checkedAt, since: st.since,
+        uptime24: day.length ? +(100 * day.filter(h => h.up).length / day.length).toFixed(2) : null,
+        history: day.map(h => [h.t, h.ms, h.up ? 1 : 0]),
+        events: (st.events || []).slice(0, 5),
+        robot: st.robot || null,
+        nokey: !!st.nokey, reportError: st.reportError || null, reportAt: st.reportAt || null,
+        wp: d ? { version: d.wordpress && d.wordpress.version, php: d.php, wordfence: !!d.wordfence_active, lastChecked: d.last_checked,
+          plugins: (d.plugins || []).length, activePlugins: (d.plugins || []).filter(p => p.active).length,
+          updates: [].concat(d.wordpress && d.wordpress.update ? [{ name: 'WordPress core', from: d.wordpress.version, to: d.wordpress.update }] : [],
+            (d.plugins || []).filter(p => p.update).map(p => ({ name: p.name + (p.active ? '' : ' (inactive)'), from: p.version, to: p.update })),
+            (d.themes || []).filter(t => t.update).map(t => ({ name: 'Theme: ' + t.name, from: t.version, to: t.update }))) } : null,
+        security: st.security ? { at: st.security.at, score: st.security.score, grade: st.security.grade, sslDays: st.security.cert && st.security.cert.days,
+          checks: st.security.checks.map(c => ({ label: c.label, pass: c.pass, detail: c.detail })) } : null
+      };
+    })
+  };
+}
+
+/* Key-free summary pushed to the hub site's private admin page. */
+async function sync() {
+  const hub = cfg.sites.find(s => s.domain === cfg.hub);
+  if (!hub) { state.syncError = null; return; }
+  if (!hub.key) { state.syncError = 'Hub site has no reporter key'; return; }
+  const snapshot = buildSnapshot();
+  state.syncError = await M.pushSnapshot(hub.domain, hub.key, snapshot);
+  if (!state.syncError) state.lastSync = Date.now();
+}
+
+function schedule() {
+  clearInterval(timer);
+  const min = Math.max(1, Math.min(60, +cfg.intervalMin || 5));
+  timer = setInterval(() => cycle(), min * 60 * 1000);
+}
+
+/* ---------- window ---------- */
+function createWindow(show) {
+  win = new BrowserWindow({
+    width: 1320, height: 900, minWidth: 760, minHeight: 560, show: false, backgroundColor: '#0B0F14',
+    title: 'Site Monitor', icon: iconPath('icon.png'), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  win.removeMenu();
+  win.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  if (show) win.once('ready-to-show', () => win.show());
+}
+function showWindow() { if (!win || win.isDestroyed()) createWindow(true); else { win.show(); win.focus(); } }
+
+/* ---------- IPC ---------- */
+ipcMain.handle('get', () => publicState());
+ipcMain.handle('install-update', () => { if (autoUpdater && updateInfo.status === 'ready') { quitting = true; autoUpdater.quitAndInstall(true, true); } });
+ipcMain.handle('check-now', () => { cycle({ full: true }); return true; });
+ipcMain.handle('open', (e, url) => { if (/^https:\/\/[^\s]+$/.test(url)) shell.openExternal(url); });
+ipcMain.handle('save-settings', (e, s) => {
+  const clean = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const old = Object.fromEntries(cfg.sites.map(x => [x.domain, x.key]));
+  cfg.sites = (s.sites || []).filter(x => clean(x.domain)).slice(0, 50).map(x => {
+    const domain = clean(x.domain);
+    return { name: String(x.name || domain).slice(0, 80), domain, key: x.key === undefined ? (old[domain] || '') : String(x.key).trim() };
+  });
+  if (s.uptimeKey !== undefined) cfg.uptimeKey = String(s.uptimeKey).trim();
+  cfg.intervalMin = Math.max(1, Math.min(60, parseInt(s.intervalMin, 10) || 5));
+  cfg.hub = clean(s.hub);
+  cfg.notify = !!s.notify;
+  cfg.startAtLogin = !!s.startAtLogin;
+  for (const d of Object.keys(state.sites)) if (!cfg.sites.some(x => x.domain === d)) delete state.sites[d];
+  saveCfg(); applyLogin(); schedule();
+  cycle({ full: true });
+  return publicState();
+});
+
+function applyLogin() {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return;
+  const opts = { openAtLogin: cfg.startAtLogin, args: ['--hidden'] };
+  if (process.env.PORTABLE_EXECUTABLE_FILE) opts.path = process.env.PORTABLE_EXECUTABLE_FILE;
+  app.setLoginItemSettings(opts);
+}
+
+/* ---------- start ---------- */
+app.on('second-instance', showWindow);
+app.on('before-quit', () => { quitting = true; });
+app.on('window-all-closed', e => { /* keep running in the tray */ });
+
+app.whenReady().then(() => {
+  loadCfg(); loadState(); applyLogin();
+  tray = new Tray(nativeImage.createFromPath(iconPath('tray-grey.png')));
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Site Monitor', click: showWindow },
+    { label: 'Check now', click: () => cycle({ full: true }) },
+    { type: 'separator' },
+    { label: 'Quit', click: () => { quitting = true; app.quit(); } }
+  ]));
+  tray.on('click', showWindow);
+  createWindow(!process.argv.includes('--hidden'));
+  updateTray();
+  schedule();
+  cycle();
+  setupUpdates();
+});

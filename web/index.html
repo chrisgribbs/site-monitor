@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https:; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Site Monitor</title>
+<link rel="stylesheet" href="dashboard.css">
+<style>
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;background:#0B0F14}
+.connect{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:#E6EAF0}
+.connect form{background:#121820;border:1px solid #2C3846;border-radius:16px;padding:28px;width:100%;max-width:420px;display:flex;flex-direction:column;gap:10px}
+.connect h1{margin:0 0 4px;font-size:22px}
+.connect p{margin:0;color:#8B97A6;font-size:13px}
+.connect label{font-size:13px;font-weight:600;margin-top:6px}
+.connect input{font:14px "Segoe UI",system-ui,sans-serif;padding:10px 12px;border:1px solid #2C3846;border-radius:9px;background:#0B0F14;color:#E6EAF0}
+.connect .err{color:#FF6B6B;font-size:13px;min-height:1em}
+button{font:inherit;font-size:13.5px;border:1px solid #2C3846;background:#18202A;color:#E6EAF0;padding:9px 14px;border-radius:9px;cursor:pointer}
+button.primary{background:#5EE6C8;border-color:#5EE6C8;color:#06231D;font-weight:650}
+.connect label.check{display:flex;gap:8px;align-items:center;font-weight:400}
+</style>
+</head>
+<body>
+<div id="connect" class="connect" hidden>
+  <form id="cform">
+    <h1>Site Monitor</h1>
+    <p>Shows the latest results sent by the Site Monitor Windows app. Find the view key in WordPress under Tools → Site Status Reporter on your dashboard site.</p>
+    <label for="hub">Dashboard site</label>
+    <input id="hub" placeholder="chrisgribble.com" required spellcheck="false" autocomplete="url">
+    <label for="vkey">View key</label>
+    <input id="vkey" type="password" required autocomplete="current-password" spellcheck="false">
+    <label class="check"><input id="remember" type="checkbox" checked> Remember on this device</label>
+    <div id="cerr" class="err" role="alert"></div>
+    <button class="primary">Open dashboard</button>
+  </form>
+</div>
+<div id="root"></div>
+<script src="dashboard.js"></script>
+<script src="web.js"></script>
+</body>
+</html>

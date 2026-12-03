@@ -1,0 +1,58 @@
+{
+  "name": "site-monitor",
+  "version": "1.0.0",
+  "description": "Monitors your WordPress sites: uptime, response time, updates and daily security checks.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "author": "Chris Gribble",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "resedit": "^2.0.3"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "productName": "Site Monitor",
+  "build": {
+    "appId": "au.evolation.sitemonitor",
+    "productName": "Site Monitor",
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "Site-Monitor-Setup-${version}.${ext}",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Site Monitor"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "chrisgribbs",
+        "repo": "site-monitor",
+        "releaseType": "release"
+      }
+    ],
+    "afterPack": "build/afterPack.js"
+  }
+}
