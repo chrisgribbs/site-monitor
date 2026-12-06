@@ -33,6 +33,32 @@
 
     <label class="check"><input id="notify" type="checkbox"> Show Windows notifications (site down/up, new updates, SSL expiring)</label>
     <label class="check"><input id="startAtLogin" type="checkbox"> Start Site Monitor when Windows starts (runs in the tray)</label>
+    <label class="check"><input id="minTray" type="checkbox"> Minimising hides the window to the system tray (it keeps checking)</label>
+
+    <h3>Phone alerts</h3>
+    <p class="hint">Get a message on your phone when a site goes down or comes back up. Alerts are sent from this PC, so it needs to be on and awake.</p>
+
+    <label class="check"><input id="waOn" type="checkbox"> <b>WhatsApp</b> (free, via CallMeBot)</label>
+    <div id="waBox" class="subbox">
+      <ol class="hint setup">
+        <li>On your phone, open <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">CallMeBot's WhatsApp setup page</a> and add the bot's number to your contacts. <i>If the page says the bot is full and shows no number, use ntfy below for now and try again later.</i></li>
+        <li>Send it this WhatsApp message: <b>I allow callmebot to send me messages</b></li>
+        <li>It replies with your API key. Enter it and your number below, then click Test. (No key within 2 minutes? CallMeBot says to try again after 24 hours.)</li>
+      </ol>
+      <div class="two2"><input id="waPhone" placeholder="Your WhatsApp number, e.g. +61 412 345 678" autocomplete="off"><input id="waKey" type="password" placeholder="CallMeBot API key" autocomplete="off" spellcheck="false"><button type="button" id="waTest" class="ghost">Test</button></div>
+      <div id="waRes" class="tres" hidden></div>
+    </div>
+
+    <label class="check"><input id="ntfyOn" type="checkbox"> <b>ntfy push notifications</b> (free app, no account)</label>
+    <div id="ntfyBox" class="subbox">
+      <ol class="hint setup">
+        <li>Install <b>ntfy</b> from the App Store or Google Play.</li>
+        <li>Open it, tap <b>+</b> and subscribe to this topic (keep it private: anyone who knows it can read your alerts):</li>
+      </ol>
+      <div class="two2"><input id="ntfyTopic" class="mono" autocomplete="off" spellcheck="false"><button type="button" id="ntfyCopy" class="ghost">Copy</button><button type="button" id="ntfyTest" class="ghost">Test</button></div>
+      <div id="ntfyRes" class="tres" hidden></div>
+    </div>
+    <label class="check"><input id="phUpdates" type="checkbox"> Also send phone alerts when plugin or WordPress updates are waiting</label>
 
     <h3>AI help (OpenRouter)</h3>
     <div id="aiOff">

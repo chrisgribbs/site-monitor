@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('sm', {
   aiSignOut: () => ipcRenderer.invoke('ai-signout'),
   aiTest: key => ipcRenderer.invoke('ai-test', key),
   aiAsk: (domain, issueId, messages) => ipcRenderer.invoke('ai-ask', domain, issueId, messages),
+  testWhatsapp: (phone, key) => ipcRenderer.invoke('test-whatsapp', phone, key),
+  testNtfy: topic => ipcRenderer.invoke('test-ntfy', topic),
   checkNow: () => ipcRenderer.invoke('check-now'),
   open: url => ipcRenderer.invoke('open', url),
   saveSettings: s => ipcRenderer.invoke('save-settings', s),

@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const M = require('./monitor');
 const AI = require('./ai');
+const AL = require('./alerts');
 const I = require('./ui/issues');
 
 /* Auto-update from GitHub releases (chrisgribbs/site-monitor). */
@@ -65,7 +66,8 @@ const DEFAULT_SITES = [
   { name: 'Evolation Students', domain: 'students.evolation.com.au' }
 ];
 
-let cfg = { sites: DEFAULT_SITES.map(s => ({ ...s, key: '' })), intervalMin: 5, uptimeKey: '', hub: '', notify: true, startAtLogin: true, aiKey: '', aiModel: 'openrouter/auto', aiVia: '' };
+let cfg = { sites: DEFAULT_SITES.map(s => ({ ...s, key: '' })), intervalMin: 5, uptimeKey: '', hub: '', notify: true, startAtLogin: true, aiKey: '', aiModel: 'openrouter/auto', aiVia: '', minimizeToTray: true, trayHintShown: false,
+  phone: { waOn: false, waPhone: '', waKey: '', ntfyOn: false, ntfyTopic: '', updates: false } };
 let state = { sites: {}, issueStates: {}, online: true, lastCycle: 0, lastSync: 0, syncError: null, uptimeError: null };
 let win = null, tray = null, timer = null, running = false, quitting = false;
 
@@ -84,11 +86,11 @@ const dec = v => {
 function loadCfg() {
   try {
     const raw = JSON.parse(fs.readFileSync(CFG_FILE(), 'utf8'));
-    cfg = { ...cfg, ...raw, uptimeKey: dec(raw.uptimeKey), aiKey: dec(raw.aiKey), sites: (raw.sites || cfg.sites).map(s => ({ ...s, key: dec(s.key) })) };
+    cfg = { ...cfg, ...raw, uptimeKey: dec(raw.uptimeKey), aiKey: dec(raw.aiKey), phone: { ...cfg.phone, ...(raw.phone || {}), waKey: dec(raw.phone && raw.phone.waKey) }, sites: (raw.sites || cfg.sites).map(s => ({ ...s, key: dec(s.key) })) };
   } catch (e) { /* first run */ }
 }
 function saveCfg() {
-  const out = { ...cfg, uptimeKey: enc(cfg.uptimeKey), aiKey: enc(cfg.aiKey), sites: cfg.sites.map(s => ({ ...s, key: enc(s.key) })) };
+  const out = { ...cfg, uptimeKey: enc(cfg.uptimeKey), aiKey: enc(cfg.aiKey), phone: { ...cfg.phone, waKey: enc(cfg.phone.waKey) }, sites: cfg.sites.map(s => ({ ...s, key: enc(s.key) })) };
   fs.mkdirSync(DATA(), { recursive: true });
   fs.writeFileSync(CFG_FILE(), JSON.stringify(out, null, 1));
 }
@@ -105,11 +107,22 @@ function siteState(domain) {
 }
 
 /* ---------- notifications & tray ---------- */
-function notify(title, body) {
-  if (!cfg.notify || !Notification.isSupported()) return;
-  const n = new Notification({ title, body, icon: iconPath('icon.png') });
-  n.on('click', showWindow);
-  n.show();
+/* kind: 'down' | 'up' | 'warn' | 'updates' – decides whether it also goes to your phone. */
+function notify(title, body, kind) {
+  if (cfg.notify && Notification.isSupported()) {
+    const n = new Notification({ title, body, icon: iconPath('icon.png') });
+    n.on('click', showWindow);
+    n.show();
+  }
+  const ph = cfg.phone || {};
+  if (kind && (kind !== 'updates' || ph.updates)) {
+    AL.send(cfg, title, body, kind === 'down' || kind === 'warn').then(rs => {
+      const bad = rs.filter(([, r]) => !r.ok);
+      state.phoneError = bad.length ? bad.map(([n, r]) => `${n}: ${r.text}`).join(' · ') : null;
+      if (rs.length) state.lastPhoneAlert = { t: Date.now(), title, ok: !bad.length };
+      send();
+    }).catch(() => {});
+  }
 }
 function iconPath(f) { return path.join(__dirname, '..', 'assets', f); }
 function updateTray() {
@@ -124,8 +137,8 @@ function send() { if (win && !win.isDestroyed()) win.webContents.send('state', p
 
 function publicState() {
   return {
-    cfg: { ...cfg, uptimeKey: cfg.uptimeKey ? '••••' : '', aiKey: cfg.aiKey ? '••••' : '', ai: !!cfg.aiKey, sites: cfg.sites.map(s => ({ name: s.name, domain: s.domain, hasKey: !!s.key })) },
-    snapshot: buildSnapshot(), syncError: state.syncError, lastSync: state.lastSync, uptimeError: state.uptimeError, running, version: app.getVersion(), update: updateInfo
+    cfg: { ...cfg, uptimeKey: cfg.uptimeKey ? '••••' : '', aiKey: cfg.aiKey ? '••••' : '', ai: !!cfg.aiKey, phone: { ...cfg.phone, waKey: cfg.phone.waKey ? '••••' : '' }, sites: cfg.sites.map(s => ({ name: s.name, domain: s.domain, hasKey: !!s.key })) },
+    snapshot: buildSnapshot(), phoneError: state.phoneError, lastPhoneAlert: state.lastPhoneAlert, syncError: state.syncError, lastSync: state.lastSync, uptimeError: state.uptimeError, running, version: app.getVersion(), update: updateInfo
   };
 }
 
@@ -153,8 +166,8 @@ async function checkSite(site, opts = {}) {
       st.since = now;
       if (prev === 'down' && st.status === 'up') st.lastRecovery = { t: now, downFor: downSince ? now - downSince : null };
       if (st.status === 'down' && win && !win.isDestroyed()) { try { win.flashFrame(true); } catch (e) {} }
-      if (prev === 'up' && st.status === 'down') { st.events.unshift({ t: now, type: 'down', detail: p.error }); notify(`${site.name} is DOWN`, `${site.domain} – ${p.error || 'no response'}`); }
-      if (prev === 'down' && st.status === 'up') { st.events.unshift({ t: now, type: 'up', downFor: st.lastRecovery && st.lastRecovery.downFor }); notify(`${site.name} is back up`, `${site.domain} responded in ${p.ms} ms`); }
+      if (prev !== 'down' && st.status === 'down') { st.events.unshift({ t: now, type: 'down', detail: p.error }); notify(`${site.name} is DOWN`, `${site.domain} – ${p.error || 'no response'} (checked ${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`, 'down'); }
+      if (prev === 'down' && st.status === 'up') { st.events.unshift({ t: now, type: 'up', downFor: st.lastRecovery && st.lastRecovery.downFor }); notify(`${site.name} is back up`, `${site.domain} responded in ${p.ms} ms${st.lastRecovery && st.lastRecovery.downFor ? ` after ${Math.max(1, Math.round(st.lastRecovery.downFor / 60000))} min down` : ''}`, 'up'); }
       st.events = st.events.slice(0, 20);
     }
 
@@ -166,15 +179,15 @@ async function checkSite(site, opts = {}) {
         const before = countUpdates(st.report);
         st.report = rep.data;
         const after = countUpdates(st.report);
-        if (before !== null && after > before) notify(`${site.name}: updates waiting`, `${after} update${after > 1 ? 's' : ''} ready to install`);
+        if (before !== null && after > before) notify(`${site.name}: updates waiting`, `${after} update${after > 1 ? 's' : ''} ready to install`, 'updates');
       }
     }
     if (st.status === 'up' && (opts.full || !st.security || now - st.security.at > SCAN_EVERY)) {
       const prevGrade = st.security && st.security.grade;
       st.security = await M.securityScan(site.domain, st.report);
       const c = st.security.cert;
-      if (c && c.days != null && c.days <= 14) notify(`${site.name}: SSL expires soon`, `Certificate expires in ${c.days} days`);
-      if (prevGrade && prevGrade < st.security.grade) notify(`${site.name}: security grade dropped`, `Now ${st.security.grade} (was ${prevGrade})`);
+      if (c && c.days != null && c.days <= 14) notify(`${site.name}: SSL expires soon`, `Certificate expires in ${c.days} days`, 'warn');
+      if (prevGrade && prevGrade < st.security.grade) notify(`${site.name}: security grade dropped`, `Now ${st.security.grade} (was ${prevGrade})`, 'warn');
     }
 
     // Confirm or reopen issues the user marked as resolved.
@@ -292,10 +305,17 @@ function createWindow(show) {
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.on('focus', () => { try { win.flashFrame(false); } catch (e) {} });
-  win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  win.on('minimize', () => { if (cfg.minimizeToTray) { win.hide(); trayHint(); } });
+  win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); trayHint(); } });
   if (show) win.once('ready-to-show', () => win.show());
 }
-function showWindow() { if (!win || win.isDestroyed()) createWindow(true); else { win.show(); win.focus(); } }
+function trayHint() {
+  if (cfg.trayHintShown || !tray) return;
+  cfg.trayHintShown = true; saveCfg();
+  const msg = 'Site Monitor is still running and checking your sites. Click its icon in the system tray (bottom right, near the clock) to open it. To stop it, right-click the icon and choose Quit.';
+  try { if (process.platform === 'win32') tray.displayBalloon({ title: 'Still running in the tray', content: msg, iconType: 'info' }); else notify('Still running in the tray', msg); } catch (e) {}
+}
+function showWindow() { if (!win || win.isDestroyed()) createWindow(true); else { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }
 
 /* ---------- IPC ---------- */
 ipcMain.handle('get', () => publicState());
@@ -343,6 +363,8 @@ ipcMain.handle('ai-ask', async (e, domain, issueId, messages) => {
   const plugins = ((siteState(site.domain).report || {}).plugins || []).map(p => `${p.name} ${p.version}${p.active ? '' : ' (inactive)'}${p.update ? ' → ' + p.update + ' available' : ''}`);
   return AI.ask(cfg.aiKey, cfg.aiModel, { site: snap, issue, plugins }, (messages || []).slice(-20));
 });
+ipcMain.handle('test-whatsapp', (e, phone, key) => AL.whatsapp(phone, String(key || '').trim() || cfg.phone.waKey, '✅ Site Monitor test: WhatsApp alerts are working. You\'ll get a message here if one of your sites goes down.'));
+ipcMain.handle('test-ntfy', (e, topic) => AL.ntfy(String(topic || '').trim() || cfg.phone.ntfyTopic, 'Site Monitor test', 'Phone alerts are working. You will get a notification here if one of your sites goes down.', false));
 ipcMain.handle('check-now', () => { cycle({ full: true }); return true; });
 ipcMain.handle('check-site', (e, domain) => { checkOne(String(domain)); return true; });
 ipcMain.handle('set-issue', (e, domain, id, status) => {
@@ -367,6 +389,13 @@ ipcMain.handle('save-settings', (e, s) => {
   cfg.intervalMin = Math.max(1, Math.min(60, parseInt(s.intervalMin, 10) || 5));
   cfg.hub = clean(s.hub);
   cfg.notify = !!s.notify;
+  cfg.minimizeToTray = s.minimizeToTray !== false;
+  if (s.phone) {
+    const p = s.phone;
+    cfg.phone = { ...cfg.phone, waOn: !!p.waOn, waPhone: AL.cleanPhone(p.waPhone), ntfyOn: !!p.ntfyOn, updates: !!p.updates,
+      ntfyTopic: /^[A-Za-z0-9_-]{6,64}$/.test(String(p.ntfyTopic || '')) ? String(p.ntfyTopic) : (cfg.phone.ntfyTopic || AL.newTopic()) };
+    if (p.waKey) cfg.phone.waKey = String(p.waKey).trim();
+  }
   if (s.aiModel !== undefined) cfg.aiModel = String(s.aiModel).trim().slice(0, 100) || 'openrouter/auto';
   if (s.aiKey) { cfg.aiKey = String(s.aiKey).trim(); cfg.aiVia = 'key'; }
   cfg.startAtLogin = !!s.startAtLogin;
@@ -390,6 +419,7 @@ app.on('window-all-closed', e => { /* keep running in the tray */ });
 
 app.whenReady().then(() => {
   loadCfg(); loadState(); applyLogin();
+  if (!cfg.phone.ntfyTopic) { cfg.phone.ntfyTopic = AL.newTopic(); saveCfg(); }
   tray = new Tray(nativeImage.createFromPath(iconPath('tray-grey.png')));
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Site Monitor', click: showWindow },

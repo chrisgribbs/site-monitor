@@ -35,6 +35,7 @@ function draw(ps) {
   if (!snap.online) notices.push({ text: 'This PC has no internet connection, so checks are paused. Your sites have not been marked down.', kind: 'info' });
   if (ps.syncError) notices.push({ text: 'Online dashboard not updated: ' + ps.syncError, kind: 'info' });
   if (ps.uptimeError) notices.push({ text: ps.uptimeError, kind: 'info' });
+  if (ps.phoneError) notices.push({ text: 'Phone alert not delivered – ' + ps.phoneError, kind: 'info' });
 
   const bits = [];
   bits.push(ps.running ? 'Checking sites…' : 'Last check ' + (snap.lastCycle ? new Date(snap.lastCycle).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'));
@@ -104,6 +105,14 @@ function openSettings() {
   $('startAtLogin').checked = c.startAtLogin;
   $('uptRes').hidden = true;
   aiSettings();
+  const ph = c.phone || {};
+  $('minTray').checked = c.minimizeToTray !== false;
+  $('waOn').checked = !!ph.waOn; $('waPhone').value = ph.waPhone || ''; $('waKey').value = '';
+  $('waKey').placeholder = ph.waKey ? 'Key saved – leave empty to keep' : 'CallMeBot API key';
+  $('ntfyOn').checked = !!ph.ntfyOn; $('ntfyTopic').value = ph.ntfyTopic || '';
+  $('phUpdates').checked = !!ph.updates;
+  ['waRes', 'ntfyRes'].forEach(id => { $(id).hidden = true; });
+  phoneBoxes();
   $('updStatus').textContent = updateText(current);
   $('settings').showModal();
 }
@@ -126,6 +135,8 @@ $('settingsForm').addEventListener('submit', async e => {
   const uk = $('uptimeKey').value.trim();
   const ps = await window.sm.saveSettings({
     sites, intervalMin: $('interval').value, hub: $('hub').value,
+    minimizeToTray: $('minTray').checked,
+    phone: { waOn: $('waOn').checked, waPhone: $('waPhone').value, waKey: $('waKey').value.trim() || undefined, ntfyOn: $('ntfyOn').checked, ntfyTopic: $('ntfyTopic').value.trim(), updates: $('phUpdates').checked },
     uptimeKey: uk || undefined, aiKey: $('aiKey').value.trim() || undefined, aiModel: $('aiModel').value, notify: $('notify').checked, startAtLogin: $('startAtLogin').checked
   });
   draw(ps);
@@ -230,3 +241,15 @@ $('aiForm').addEventListener('submit', e => {
   sendChat();
 });
 $('aiInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('aiForm').requestSubmit(); } });
+
+/* ---------- phone alerts ---------- */
+function phoneBoxes() { $('waBox').hidden = !$('waOn').checked; $('ntfyBox').hidden = !$('ntfyOn').checked; }
+$('waOn').onchange = phoneBoxes; $('ntfyOn').onchange = phoneBoxes;
+async function runTest(btn, res, fn) {
+  btn.disabled = true; res.hidden = false; res.className = 'tres'; res.textContent = 'Sending a test message…';
+  try { showResult(res, await fn()); } catch (e) { showResult(res, { ok: false, text: e.message }); }
+  btn.disabled = false;
+}
+$('waTest').onclick = () => runTest($('waTest'), $('waRes'), () => window.sm.testWhatsapp($('waPhone').value, $('waKey').value));
+$('ntfyTest').onclick = () => runTest($('ntfyTest'), $('ntfyRes'), () => window.sm.testNtfy($('ntfyTopic').value));
+$('ntfyCopy').onclick = () => { try { navigator.clipboard.writeText($('ntfyTopic').value); $('ntfyCopy').textContent = 'Copied'; setTimeout(() => { $('ntfyCopy').textContent = 'Copy'; }, 1500); } catch (e) {} };

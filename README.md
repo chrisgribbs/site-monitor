@@ -27,6 +27,13 @@ The app only checks while the PC is on, awake and online. If the PC has no inter
 2. **App:** download `Site-Monitor-Setup-x.y.z.exe` from the latest release and run it. Windows may show "Windows protected your PC" because the app is not code-signed. Click **More info → Run anyway**. Then open Settings and paste each site's key.
 3. **Online dashboard (optional):** in the app's Settings, choose an *Online dashboard site*. After the next check, that site's WordPress admin shows a **Site Monitor** menu, and Tools → Site Status Reporter shows a **view key** for the web page.
 
+## Phone alerts (optional)
+
+Under **Settings → Phone alerts**, the app can message your phone when a site goes down or comes back up, or when an SSL certificate is about to expire. Alerts are sent from the PC running the app, so that PC has to be on.
+
+- **WhatsApp:** uses CallMeBot's free personal API. Message their bot once to get a key. Their bot is sometimes full, and their setup page says when it is.
+- **ntfy:** install the free ntfy app and subscribe to the private topic shown in Settings. No account is needed.
+
 ## AI help (optional)
 
 Every issue card has an **Ask AI** button. It opens a chat that already knows the site's WordPress version, plugins and check results, and gives step-by-step advice for that site.
