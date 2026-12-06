@@ -5,7 +5,7 @@ name: Web page
 on:
   push:
     branches: [main]
-    paths: ['web/**', 'app/src/ui/dashboard.*', '.github/workflows/pages.yml']
+    paths: ['web/**', 'app/src/ui/dashboard.*', 'app/src/ui/issues.js', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

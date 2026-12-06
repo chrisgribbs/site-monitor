@@ -3,6 +3,7 @@ const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, safeStorag
 const path = require('path');
 const fs = require('fs');
 const M = require('./monitor');
+const I = require('./ui/issues');
 
 /* Auto-update from GitHub releases (chrisgribbs/site-monitor). */
 let autoUpdater = null;
@@ -40,7 +41,7 @@ const DEFAULT_SITES = [
 ];
 
 let cfg = { sites: DEFAULT_SITES.map(s => ({ ...s, key: '' })), intervalMin: 5, uptimeKey: '', hub: '', notify: true, startAtLogin: true };
-let state = { sites: {}, online: true, lastCycle: 0, lastSync: 0, syncError: null, uptimeError: null };
+let state = { sites: {}, issueStates: {}, online: true, lastCycle: 0, lastSync: 0, syncError: null, uptimeError: null };
 let win = null, tray = null, timer = null, running = false, quitting = false;
 
 /* ---------- secrets: encrypted with Windows DPAPI via safeStorage ---------- */
@@ -66,7 +67,11 @@ function saveCfg() {
   fs.mkdirSync(DATA(), { recursive: true });
   fs.writeFileSync(CFG_FILE(), JSON.stringify(out, null, 1));
 }
-function loadState() { try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8')) }; } catch (e) {} }
+function loadState() {
+  try { state = { ...state, ...JSON.parse(fs.readFileSync(STATE_FILE(), 'utf8')) }; } catch (e) {}
+  state.issueStates = state.issueStates || {};
+  for (const st of Object.values(state.sites)) st.busy = false;
+}
 function saveState() { try { fs.writeFileSync(STATE_FILE(), JSON.stringify(state)); } catch (e) {} }
 
 function siteState(domain) {
@@ -104,6 +109,54 @@ const REPORT_EVERY = 30 * 60 * 1000;   // plugin/update data
 const SCAN_EVERY = 24 * 60 * 60 * 1000; // passive security scan
 const HISTORY_MAX = 24 * 60 / 5 * 7;    // about a week at 5-minute checks
 
+/* One site's checks. Shared by the full cycle and "Check again" on a single site. */
+async function checkSite(site, opts = {}) {
+  const st = siteState(site.domain);
+  const started = Date.now();
+  st.busy = true; send();
+  try {
+    let p = await M.pingSite(site.domain);
+    if (!p.up && !opts.quick) { await new Promise(r => setTimeout(r, 10000)); p = await M.pingSite(site.domain); } // confirm before alerting
+    const now = Date.now();
+    const prev = st.status;
+    st.status = p.up ? 'up' : 'down';
+    st.code = p.code; st.ms = p.ms; st.error = p.error; st.checkedAt = now;
+    st.history.push({ t: now, ms: p.ms, up: p.up });
+    if (st.history.length > HISTORY_MAX) st.history.splice(0, st.history.length - HISTORY_MAX);
+    if (prev !== st.status) {
+      st.since = now;
+      if (prev === 'up' && st.status === 'down') { st.events.unshift({ t: now, type: 'down', detail: p.error }); notify(`${site.name} is DOWN`, `${site.domain} – ${p.error || 'no response'}`); }
+      if (prev === 'down' && st.status === 'up') { st.events.unshift({ t: now, type: 'up' }); notify(`${site.name} is back up`, `${site.domain} responded in ${p.ms} ms`); }
+      st.events = st.events.slice(0, 20);
+    }
+
+    if (opts.full || !st.reportAt || now - st.reportAt > REPORT_EVERY) {
+      const rep = await M.getReport(site.domain, site.key);
+      st.reportAt = now; st.reportError = rep.error || null; st.nokey = !!rep.nokey;
+      if (rep.nokey) st.report = null;
+      if (rep.data) {
+        const before = countUpdates(st.report);
+        st.report = rep.data;
+        const after = countUpdates(st.report);
+        if (before !== null && after > before) notify(`${site.name}: updates waiting`, `${after} update${after > 1 ? 's' : ''} ready to install`);
+      }
+    }
+    if (st.status === 'up' && (opts.full || !st.security || now - st.security.at > SCAN_EVERY)) {
+      const prevGrade = st.security && st.security.grade;
+      st.security = await M.securityScan(site.domain, st.report);
+      const c = st.security.cert;
+      if (c && c.days != null && c.days <= 14) notify(`${site.name}: SSL expires soon`, `Certificate expires in ${c.days} days`);
+      if (prevGrade && prevGrade < st.security.grade) notify(`${site.name}: security grade dropped`, `Now ${st.security.grade} (was ${prevGrade})`);
+    }
+
+    // Confirm or reopen issues the user marked as resolved.
+    const states = state.issueStates[site.domain] || (state.issueStates[site.domain] = {});
+    I.reconcile(states, I.forSite(siteSnap(site)), started);
+  } finally {
+    st.busy = false;
+  }
+}
+
 async function cycle(opts = {}) {
   if (running) return;
   running = true; send();
@@ -111,41 +164,7 @@ async function cycle(opts = {}) {
     state.online = await M.internetOk();
     if (!state.online) { state.lastCycle = Date.now(); return; }
 
-    const now = Date.now();
-    await Promise.all(cfg.sites.map(async site => {
-      const st = siteState(site.domain);
-      let p = await M.pingSite(site.domain);
-      if (!p.up) { await new Promise(r => setTimeout(r, 10000)); p = await M.pingSite(site.domain); } // confirm before alerting
-      const prev = st.status;
-      st.status = p.up ? 'up' : 'down';
-      st.code = p.code; st.ms = p.ms; st.error = p.error; st.checkedAt = now;
-      st.history.push({ t: now, ms: p.ms, up: p.up });
-      if (st.history.length > HISTORY_MAX) st.history.splice(0, st.history.length - HISTORY_MAX);
-      if (prev !== st.status) {
-        st.since = now;
-        if (prev === 'up' && st.status === 'down') { st.events.unshift({ t: now, type: 'down', detail: p.error }); notify(`${site.name} is DOWN`, `${site.domain} – ${p.error || 'no response'}`); }
-        if (prev === 'down' && st.status === 'up') { st.events.unshift({ t: now, type: 'up' }); notify(`${site.name} is back up`, `${site.domain} responded in ${p.ms} ms`); }
-        st.events = st.events.slice(0, 20);
-      }
-
-      if (opts.full || !st.reportAt || now - st.reportAt > REPORT_EVERY) {
-        const rep = await M.getReport(site.domain, site.key);
-        st.reportAt = now; st.reportError = rep.error || null; st.nokey = !!rep.nokey;
-        if (rep.data) {
-          const before = countUpdates(st.report);
-          st.report = rep.data;
-          const after = countUpdates(st.report);
-          if (before !== null && after > before) notify(`${site.name}: updates waiting`, `${after} update${after > 1 ? 's' : ''} ready to install`);
-        }
-      }
-      if (st.status === 'up' && (opts.full || !st.security || now - st.security.at > SCAN_EVERY)) {
-        const prevGrade = st.security && st.security.grade;
-        st.security = await M.securityScan(site.domain);
-        const c = st.security.cert;
-        if (c && c.days != null && c.days <= 14) notify(`${site.name}: SSL expires soon`, `Certificate expires in ${c.days} days`);
-        if (prevGrade && prevGrade < st.security.grade) notify(`${site.name}: security grade dropped`, `Now ${st.security.grade} (was ${prevGrade})`);
-      }
-    }));
+    await Promise.all(cfg.sites.map(site => siteState(site.domain).busy ? null : checkSite(site, opts)));
 
     if (cfg.uptimeKey) {
       const ur = await M.uptimeRobot(cfg.uptimeKey);
@@ -167,35 +186,52 @@ async function cycle(opts = {}) {
   }
 }
 
+/* "Check again" for one site: everything re-checked now, ignoring the usual schedules. */
+async function checkOne(domain) {
+  const site = cfg.sites.find(s => s.domain === domain);
+  if (!site || siteState(domain).busy) return;
+  try {
+    state.online = await M.internetOk();
+    if (!state.online) return;
+    await checkSite(site, { full: true, quick: true });
+    await sync();
+  } catch (e) { console.error(e); }
+  finally { saveState(); send(); }
+}
+
 function countUpdates(d) {
   if (!d) return null;
   return (d.wordpress && d.wordpress.update ? 1 : 0) + (d.plugins || []).filter(p => p.update).length + (d.themes || []).filter(t => t.update).length;
 }
 
 
+function siteSnap(s) {
+  const st = siteState(s.domain);
+  const day = st.history.filter(h => h.t > Date.now() - 86400000);
+  const d = st.report;
+  return {
+    name: s.name, domain: s.domain, status: st.status, code: st.code, ms: st.ms, error: st.error, checkedAt: st.checkedAt, since: st.since, busy: !!st.busy,
+    uptime24: day.length ? +(100 * day.filter(h => h.up).length / day.length).toFixed(2) : null,
+    history: day.map(h => [h.t, h.ms, h.up ? 1 : 0]),
+    events: (st.events || []).slice(0, 5),
+    robot: st.robot || null,
+    nokey: !!st.nokey, reportError: st.reportError || null, reportAt: st.reportAt || null,
+    wp: d ? { version: d.wordpress && d.wordpress.version, php: d.php, wordfence: !!d.wordfence_active, lastChecked: d.last_checked,
+      adminUrl: typeof d.admin_url === 'string' && /^https:\/\//.test(d.admin_url) ? d.admin_url : null,
+      plugins: (d.plugins || []).length, activePlugins: (d.plugins || []).filter(p => p.active).length,
+      updates: [].concat(d.wordpress && d.wordpress.update ? [{ name: 'WordPress core', from: d.wordpress.version, to: d.wordpress.update }] : [],
+        (d.plugins || []).filter(p => p.update).map(p => ({ name: p.name + (p.active ? '' : ' (inactive)'), from: p.version, to: p.update })),
+        (d.themes || []).filter(t => t.update).map(t => ({ name: 'Theme: ' + t.name, from: t.version, to: t.update }))) } : null,
+    security: st.security ? { at: st.security.at, score: st.security.score, grade: st.security.grade, sslDays: st.security.cert && st.security.cert.days,
+      checks: st.security.checks.map(c => ({ id: c.id, label: c.label, pass: c.pass, detail: c.detail })) } : null,
+    issueStates: state.issueStates[s.domain] || {}
+  };
+}
+
 function buildSnapshot() {
   return {
     generated: Date.now(), app: app.getVersion(), intervalMin: cfg.intervalMin, online: state.online, lastCycle: state.lastCycle,
-    sites: cfg.sites.map(s => {
-      const st = siteState(s.domain);
-      const day = st.history.filter(h => h.t > Date.now() - 86400000);
-      const d = st.report;
-      return {
-        name: s.name, domain: s.domain, status: st.status, code: st.code, ms: st.ms, error: st.error, checkedAt: st.checkedAt, since: st.since,
-        uptime24: day.length ? +(100 * day.filter(h => h.up).length / day.length).toFixed(2) : null,
-        history: day.map(h => [h.t, h.ms, h.up ? 1 : 0]),
-        events: (st.events || []).slice(0, 5),
-        robot: st.robot || null,
-        nokey: !!st.nokey, reportError: st.reportError || null, reportAt: st.reportAt || null,
-        wp: d ? { version: d.wordpress && d.wordpress.version, php: d.php, wordfence: !!d.wordfence_active, lastChecked: d.last_checked,
-          plugins: (d.plugins || []).length, activePlugins: (d.plugins || []).filter(p => p.active).length,
-          updates: [].concat(d.wordpress && d.wordpress.update ? [{ name: 'WordPress core', from: d.wordpress.version, to: d.wordpress.update }] : [],
-            (d.plugins || []).filter(p => p.update).map(p => ({ name: p.name + (p.active ? '' : ' (inactive)'), from: p.version, to: p.update })),
-            (d.themes || []).filter(t => t.update).map(t => ({ name: 'Theme: ' + t.name, from: t.version, to: t.update }))) } : null,
-        security: st.security ? { at: st.security.at, score: st.security.score, grade: st.security.grade, sslDays: st.security.cert && st.security.cert.days,
-          checks: st.security.checks.map(c => ({ label: c.label, pass: c.pass, detail: c.detail })) } : null
-      };
-    })
+    sites: cfg.sites.map(siteSnap)
   };
 }
 
@@ -235,6 +271,17 @@ function showWindow() { if (!win || win.isDestroyed()) createWindow(true); else 
 ipcMain.handle('get', () => publicState());
 ipcMain.handle('install-update', () => { if (autoUpdater && updateInfo.status === 'ready') { quitting = true; autoUpdater.quitAndInstall(true, true); } });
 ipcMain.handle('check-now', () => { cycle({ full: true }); return true; });
+ipcMain.handle('check-site', (e, domain) => { checkOne(String(domain)); return true; });
+ipcMain.handle('set-issue', (e, domain, id, status) => {
+  domain = String(domain); id = String(id);
+  if (!cfg.sites.some(s => s.domain === domain) || !I.GUIDES[id]) return publicState();
+  const states = state.issueStates[domain] || (state.issueStates[domain] = {});
+  if (status === 'resolved' || status === 'ignored') states[id] = { status, at: Date.now() };
+  else delete states[id];
+  saveState(); send();
+  if (status === 'resolved') checkOne(domain); // confirm straight away
+  return publicState();
+});
 ipcMain.handle('open', (e, url) => { if (/^https:\/\/[^\s]+$/.test(url)) shell.openExternal(url); });
 ipcMain.handle('save-settings', (e, s) => {
   const clean = d => String(d || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
@@ -248,7 +295,7 @@ ipcMain.handle('save-settings', (e, s) => {
   cfg.hub = clean(s.hub);
   cfg.notify = !!s.notify;
   cfg.startAtLogin = !!s.startAtLogin;
-  for (const d of Object.keys(state.sites)) if (!cfg.sites.some(x => x.domain === d)) delete state.sites[d];
+  for (const d of Object.keys(state.sites)) if (!cfg.sites.some(x => x.domain === d)) { delete state.sites[d]; delete state.issueStates[d]; }
   saveCfg(); applyLogin(); schedule();
   cycle({ full: true });
   return publicState();

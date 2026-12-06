@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Site Status Reporter
  * Description:       Read-only, key-protected endpoint that reports WordPress core, plugin and theme update status to your Site Monitor app. Can also host the online Site Monitor dashboard (admins only).
- * Version:           1.1.0
+ * Version:           1.1.1
  * Requires at least: 5.6
  * Requires PHP:      7.2
  * License:           GPL-2.0-or-later
@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SSR_VERSION', '1.1.0' );
+define( 'SSR_VERSION', '1.1.1' );
 define( 'SSR_OPTION', 'ssr_access_key' );
 define( 'SSR_SNAPSHOT', 'ssr_hub_snapshot' );
 define( 'SSR_NAMESPACE', 'site-status/v1' );
@@ -138,6 +138,28 @@ function ssr_store_snapshot( WP_REST_Request $request ) {
 	return new WP_REST_Response( array( 'ok' => true ), 200 );
 }
 
+/**
+ * Can people log in through xmlrpc.php? False when it's switched off by the core
+ * xmlrpc_enabled filter or Wordfence Login Security's "Disable XML-RPC authentication".
+ */
+function ssr_xmlrpc_auth_enabled() {
+	if ( ! apply_filters( 'xmlrpc_enabled', true ) ) {
+		return false;
+	}
+	$cls = '\\WordfenceLS\\Controller_Settings';
+	if ( class_exists( $cls ) && defined( $cls . '::OPTION_DISABLE_XMLRPC_AUTH' ) && method_exists( $cls, 'shared' ) ) {
+		try {
+			$settings = call_user_func( array( $cls, 'shared' ) );
+			if ( is_object( $settings ) && method_exists( $settings, 'get_bool' ) && $settings->get_bool( constant( $cls . '::OPTION_DISABLE_XMLRPC_AUTH' ) ) ) {
+				return false;
+			}
+		} catch ( \Throwable $e ) {
+			return true;
+		}
+	}
+	return true;
+}
+
 function ssr_report() {
 	require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	require_once ABSPATH . 'wp-admin/includes/update.php';
@@ -217,6 +239,8 @@ function ssr_report() {
 		'plugins'          => $plugins,
 		'themes'           => $themes,
 		'wordfence_active' => is_plugin_active( 'wordfence/wordfence.php' ),
+		'xmlrpc_auth'      => ssr_xmlrpc_auth_enabled(),
+		'admin_url'        => admin_url( 'update-core.php' ),
 		'last_checked'     => isset( $plug_t->last_checked ) ? (int) $plug_t->last_checked : null,
 		'generated'        => time(),
 	);
@@ -246,7 +270,8 @@ add_action(
 		$base = plugin_dir_url( __FILE__ ) . 'assets/';
 		wp_enqueue_style( 'ssr-dashboard', $base . 'dashboard.css', array(), SSR_VERSION );
 		wp_add_inline_style( 'ssr-dashboard', '#wpcontent{padding-left:0}#wpbody-content{padding-bottom:0}#ssr-root{min-height:calc(100vh - 32px)}.smd .wrap{padding-top:28px}#wpfooter{display:none}' );
-		wp_enqueue_script( 'ssr-dashboard', $base . 'dashboard.js', array(), SSR_VERSION, true );
+		wp_enqueue_script( 'ssr-issues', $base . 'issues.js', array(), SSR_VERSION, true );
+		wp_enqueue_script( 'ssr-dashboard', $base . 'dashboard.js', array( 'ssr-issues' ), SSR_VERSION, true );
 		$snap = get_option( SSR_SNAPSHOT );
 		wp_add_inline_script(
 			'ssr-dashboard',

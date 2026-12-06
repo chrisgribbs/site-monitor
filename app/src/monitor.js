@@ -90,7 +90,7 @@ function certInfo(domain) {
 }
 
 /* Daily passive security check: looks only at what any visitor can see. */
-async function securityScan(domain) {
+async function securityScan(domain, report) {
   const checks = [];
   const add = (id, label, pass, detail, weight) => checks.push({ id, label, pass, detail, weight });
 
@@ -131,7 +131,10 @@ async function securityScan(domain) {
     const { r } = await timed(`https://${domain}/xmlrpc.php`, { method: 'POST', headers: { 'Content-Type': 'text/xml' }, body }, 15000);
     const t = await r.text().catch(() => '');
     const open = r.ok && /<methodResponse>/i.test(t) && !/<fault>/i.test(t);
-    add('xmlrpc', 'XML-RPC disabled', !open, open ? 'xmlrpc.php accepts requests (brute-force target)' : 'Blocked or disabled', 12);
+    // The reporter plugin (1.1.1+) says whether logins over XML-RPC are switched off (e.g. by Wordfence).
+    const authOff = report && report.xmlrpc_auth === false;
+    add('xmlrpc', 'XML-RPC logins blocked', !open || authOff,
+      !open ? 'Blocked or disabled' : authOff ? 'xmlrpc.php answers, but logins through it are switched off' : 'xmlrpc.php accepts login attempts (brute-force target)', 12);
   } catch (e) { add('xmlrpc', 'XML-RPC disabled', true, 'Could not check: ' + errText(e), 0); }
 
   // Files that should not be public

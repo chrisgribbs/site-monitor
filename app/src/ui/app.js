@@ -20,6 +20,8 @@ function draw(ps) {
     subtitle: SMDash.esc(bits.join(' · ')),
     liveOff: !snap.online,
     notices,
+    onCheckSite: d => window.sm.checkSite(d),
+    onSetIssue: (d, id, status) => window.sm.setIssue(d, id, status).then(draw),
     actionsHtml: `<div class="actions">${ps.update && ps.update.status === 'ready' ? `<button id="updBtn" class="primary">Restart to update to ${SMDash.esc(ps.update.version)}</button>` : ''}<button id="checkBtn" ${ps.running ? 'disabled' : ''}>${ps.running ? 'Checking…' : 'Check now'}</button><button id="setBtn">Settings</button></div>`
   });
   $('checkBtn').onclick = () => window.sm.checkNow();

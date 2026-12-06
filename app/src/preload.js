@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('sm', {
   get: () => ipcRenderer.invoke('get'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
+  checkSite: domain => ipcRenderer.invoke('check-site', domain),
+  setIssue: (domain, id, status) => ipcRenderer.invoke('set-issue', domain, id, status),
   checkNow: () => ipcRenderer.invoke('check-now'),
   open: url => ipcRenderer.invoke('open', url),
   saveSettings: s => ipcRenderer.invoke('save-settings', s),

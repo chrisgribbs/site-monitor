@@ -60,36 +60,41 @@
     return `<span class="pill unk">● Checking</span>`;
   }
 
-  function card(s) {
+  /* ---------- helpers shared by the overview card and the site view ---------- */
+  const SEV = { high: ['High', '#FF6B6B', 'rgba(255,107,107,.14)'], medium: ['Medium', '#F5B94A', 'rgba(245,185,74,.14)'], low: ['Low', '#5EE6C8', 'rgba(94,230,200,.12)'], info: ['Set up', '#8B97A6', 'rgba(139,151,166,.14)'] };
+
+  function adminBase(s) {
+    const u = s.wp && s.wp.adminUrl;
+    if (u && /^https:\/\/[^\s"'<>]+update-core\.php$/.test(u)) return u.replace(/update-core\.php$/, '');
+    return `https://${host(s.domain)}/wp-admin/`;
+  }
+  function wpLink(s, kind) {
+    const b = adminBase(s);
+    return { updates: [b + 'update-core.php', 'Open WordPress updates'], admin: [b, 'Open WordPress admin'],
+      wordfence: [b + 'admin.php?page=WordfenceOptions', 'Open Wordfence options'], 'wordfence-ls': [b + 'admin.php?page=WFLS', 'Open Wordfence Login Security'] }[kind];
+  }
+
+  /* Current issues split by what the user has done with them. */
+  function issueGroups(s) {
+    const I = window.SMIssues;
+    const states = s.issueStates || {};
+    const cur = I ? I.forSite(s) : [];
+    const curIds = new Set(cur.map(i => i.id));
+    const open = [], ignored = [];
+    for (const i of cur) { const st = states[i.id]; (st && st.status === 'ignored' ? ignored : open).push({ ...i, state: st || null }); }
+    const fixed = Object.entries(states).filter(([id, st]) => st.status === 'fixed' && !curIds.has(id) && I && I.GUIDES[id])
+      .map(([id, st]) => ({ id, ...I.GUIDES[id], state: st }));
+    return { open, ignored, fixed };
+  }
+
+  function overview(s) {
     const down = s.status === 'down';
     const sec = s.security;
     const [gc, gbg] = gradeColor(sec && sec.grade);
     const sslTxt = sec && sec.sslDays != null ? `${sec.sslDays} d` : '—';
     const sslCls = sec && sec.sslDays != null && sec.sslDays <= 14 ? 'err' : '';
     const uptime = s.robot && s.robot.uptime30 != null ? { v: s.robot.uptime30.toFixed(2) + '%', k: 'Uptime 30 d (24/7)' } : { v: s.uptime24 != null ? s.uptime24.toFixed(2) + '%' : '—', k: 'Uptime 24 h' };
-
-    let upd;
-    if (s.wp) {
-      const u = s.wp.updates || [];
-      upd = `<div><h3>Updates${u.length ? ` <span class="pill warn" style="margin-left:4px">${u.length}</span>` : ''}</h3>${u.length
-        ? `<ul>${u.map(i => `<li><span>${esc(i.name)}</span><span class="ver mono">${esc(i.from)} → <b>${esc(i.to)}</b></span></li>`).join('')}</ul>`
-        : `<div class="good">✓ WordPress, plugins and themes are up to date</div>`}</div>
-        <div class="note">WordPress ${esc(s.wp.version)} · PHP ${esc(s.wp.php)} · ${s.wp.plugins} plugins (${s.wp.activePlugins} active) · ${s.wp.wordfence ? 'Wordfence on' : '<span class="err">Wordfence not active</span>'}</div>`;
-      if (s.reportError) upd += `<div class="err">Latest update check failed: ${esc(s.reportError)}</div>`;
-    } else if (s.nokey) upd = `<div class="note">Add this site's reporter key in Settings to see plugin and theme updates.</div>`;
-    else if (s.reportError) upd = `<div class="err">${esc(s.reportError)}</div>`;
-    else upd = `<div class="note">Waiting for update data…</div>`;
-
-    const secHtml = sec ? `<details><summary><h3 style="margin:0">Security check · ${esc(sec.score)}/100 · ${esc(ago(sec.at))}</h3></summary><ul style="margin-top:6px">${
-      sec.checks.map(c => `<li class="chk"><span class="i" style="color:${c.pass ? '#3DD68C' : '#FF6B6B'}">${c.pass ? '✓' : '✕'}</span><span style="flex:1">${esc(c.label)}<div class="d">${esc(c.detail)}</div></span></li>`).join('')}</ul></details>` : `<div class="note">Security check runs once a day.</div>`;
-
-    const ev = (s.robot && s.robot.outages && s.robot.outages.length)
-      ? `<div><h3>Recent outages</h3><ul>${s.robot.outages.map(o => `<li><span>${esc(new Date(o.t).toLocaleString())}</span><span class="ver">${esc(dur(o.dur * 1000))}</span></li>`).join('')}</ul></div>`
-      : (s.events && s.events.length ? `<div><h3>Recent events</h3><ul>${s.events.slice(0, 3).map(e => `<li><span>${e.type === 'down' ? '<span class="err">Went down</span>' : '<span class="good">Recovered</span>'}${e.detail ? ' · ' + esc(e.detail) : ''}</span><span class="ver">${esc(new Date(e.t).toLocaleString())}</span></li>`).join('')}</ul></div>` : '');
-
-    return `<article class="card ${down ? 'down' : ''}">
-      <div class="top"><div><div class="name">${esc(s.name)}</div><div class="dom"><a href="https://${host(s.domain)}" target="_blank" rel="noopener">${esc(s.domain)}</a></div></div>${pill(s)}</div>
-      ${down && s.error ? `<div class="err">${esc(s.error)}${s.since ? ' · since ' + esc(new Date(s.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : ''}</div>` : ''}
+    return `${down && s.error ? `<div class="err">${esc(s.error)}${s.since ? ' · since ' + esc(new Date(s.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : ''}</div>` : ''}
       <div class="meter">${gauge(s.ms, down)}
         <div class="stats">
           <div class="stat"><div class="v mono">${esc(uptime.v)}</div><div class="k">${esc(uptime.k)}</div></div>
@@ -97,10 +102,82 @@
           <div class="stat"><div class="v mono ${sslCls}">${esc(sslTxt)}</div><div class="k">SSL expires in</div></div>
           <div class="stat"><div class="v mono">${s.code ? esc(s.code) : '—'}</div><div class="k">HTTP status</div></div>
         </div></div>
-      ${spark(s.history)}
-      ${upd}${secHtml}${ev}
-      <div class="foot"><span>Checked ${esc(ago(s.checkedAt))}</span><a href="https://${host(s.domain)}/wp-admin/update-core.php" target="_blank" rel="noopener">Open WordPress updates →</a></div>
+      ${spark(s.history)}`;
+  }
+
+  function events(s) {
+    return (s.robot && s.robot.outages && s.robot.outages.length)
+      ? `<div><h3>Recent outages</h3><ul>${s.robot.outages.map(o => `<li><span>${esc(new Date(o.t).toLocaleString())}</span><span class="ver">${esc(dur(o.dur * 1000))}</span></li>`).join('')}</ul></div>`
+      : (s.events && s.events.length ? `<div><h3>Recent events</h3><ul>${s.events.slice(0, 3).map(e => `<li><span>${e.type === 'down' ? '<span class="err">Went down</span>' : '<span class="good">Recovered</span>'}${e.detail ? ' · ' + esc(e.detail) : ''}</span><span class="ver">${esc(new Date(e.t).toLocaleString())}</span></li>`).join('')}</ul></div>` : '');
+  }
+
+  /* ---------- overview card ---------- */
+  function card(s) {
+    const g = issueGroups(s);
+    const counts = ['high', 'medium', 'low', 'info'].map(k => [k, g.open.filter(i => i.sev === k).length]).filter(([, n]) => n);
+    const reopened = g.open.filter(i => i.state && i.state.status === 'reopened').length;
+    const summary = g.open.length
+      ? `<div class="isum"><div><h3 style="margin:0 0 6px">${g.open.length} issue${g.open.length > 1 ? 's' : ''} to look at</h3>
+          <div class="chips">${counts.map(([k, n]) => `<span class="chip" style="color:${SEV[k][1]};background:${SEV[k][2]}">${n} ${esc(SEV[k][0].toLowerCase())}</span>`).join('')}${reopened ? `<span class="chip" style="color:#FF6B6B;background:rgba(255,107,107,.14)">${reopened} still failing</span>` : ''}</div></div>
+          <span class="go">View fixes →</span></div>`
+      : `<div class="isum ok-sum"><div class="good">✓ No issues found${g.ignored.length ? ` · ${g.ignored.length} ignored` : ''}</div><span class="go">Details →</span></div>`;
+    const updLine = s.wp ? `<div class="note">WordPress ${esc(s.wp.version)} · PHP ${esc(s.wp.php)} · ${s.wp.plugins} plugins · ${s.wp.updates.length ? `<span style="color:#F5B94A">${s.wp.updates.length} update${s.wp.updates.length > 1 ? 's' : ''} waiting</span>` : 'up to date'}</div>` : '';
+    return `<article class="card clickable ${s.status === 'down' ? 'down' : ''}" data-open="${host(s.domain)}" tabindex="0" aria-label="Open ${esc(s.name)}">
+      <div class="top"><div><div class="name">${esc(s.name)}</div><div class="dom"><a href="https://${host(s.domain)}" target="_blank" rel="noopener">${esc(s.domain)}</a></div></div>${pill(s)}</div>
+      ${overview(s)}${updLine}${summary}
+      <div class="foot"><span>${s.busy ? 'Checking now…' : 'Checked ' + esc(ago(s.checkedAt))}</span><a href="${esc(wpLink(s, 'updates')[0])}" target="_blank" rel="noopener">Open WordPress updates →</a></div>
     </article>`;
+  }
+
+  /* ---------- issue card ---------- */
+  function issueCard(s, i, can) {
+    const [sevName, col, bg] = SEV[i.sev];
+    const st = i.state && i.state.status;
+    let chip = '';
+    if (st === 'resolved') chip = `<span class="chip" style="color:#5EE6C8;background:rgba(94,230,200,.12)">${s.busy ? 'Checking your fix…' : 'Marked resolved · waiting for check'}</span>`;
+    if (st === 'reopened') chip = `<span class="chip" style="color:#FF6B6B;background:rgba(255,107,107,.14)">Still failing after your fix</span>`;
+    if (st === 'ignored') chip = `<span class="chip" style="color:#8B97A6;background:rgba(139,151,166,.14)">Ignored</span>`;
+    const link = i.link ? wpLink(s, i.link) : null;
+    const updList = i.id === 'updates' && s.wp ? `<ul class="ulist">${s.wp.updates.map(u => `<li><span>${esc(u.name)}</span><span class="ver mono">${esc(u.from)} → <b>${esc(u.to)}</b></span></li>`).join('')}</ul>` : '';
+    let btns = '';
+    if (can) {
+      if (st === 'ignored') btns = `<button data-act="open" data-issue="${esc(i.id)}">Restore</button>`;
+      else btns = `<button class="primary" data-act="resolved" data-issue="${esc(i.id)}" ${s.busy ? 'disabled' : ''}>${st === 'reopened' ? 'I\'ve fixed it – check again' : 'Mark as resolved'}</button>
+        <button data-act="ignored" data-issue="${esc(i.id)}">Ignore</button>`;
+    }
+    return `<article class="icard" style="border-top:3px solid ${col}">
+      <div class="ihead"><span class="chip" style="color:${col};background:${bg}">${esc(sevName)}</span>${chip}</div>
+      <h4 class="ititle">${esc(i.title)}</h4>
+      ${i.detail ? `<div class="idetail">${esc(i.detail)}</div>` : ''}${updList}
+      <p class="iwhy"><b>Why it matters:</b> ${esc(i.why)}</p>
+      <details ${st === 'ignored' ? '' : 'open'}><summary><h3 style="margin:0">How to fix</h3></summary>
+        <ol class="steps">${i.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>
+        ${i.code ? `<div class="code"><pre class="mono">${esc(i.code)}</pre><button data-copy="${esc(i.code)}">Copy</button></div>` : ''}
+      </details>
+      <div class="iact">${btns}${link ? `<a href="${esc(link[0])}" target="_blank" rel="noopener">${esc(link[1])} →</a>` : ''}</div>
+    </article>`;
+  }
+
+  /* ---------- site view ---------- */
+  function detail(s, can) {
+    const g = issueGroups(s);
+    const passed = s.security ? s.security.checks.filter(c => c.pass) : [];
+    return `<div class="dview">
+      <div class="dhead">
+        <div style="display:flex;gap:14px;align-items:center"><button data-back aria-label="Back to all sites">← All sites</button>
+          <div><div class="name" style="font-size:22px">${esc(s.name)}</div><div class="dom"><a href="https://${host(s.domain)}" target="_blank" rel="noopener">${esc(s.domain)}</a></div></div>${pill(s)}</div>
+        ${can ? `<button class="primary" data-act="check" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Checking…' : 'Check this site again'}</button>` : ''}
+      </div>
+      <div class="dtop card">${overview(s)}
+        <div class="foot"><span>${s.busy ? 'Checking now…' : 'Checked ' + esc(ago(s.checkedAt))}${s.security ? ' · security check ' + esc(ago(s.security.at)) : ''}</span>${s.wp ? `<span>WordPress ${esc(s.wp.version)} · PHP ${esc(s.wp.php)} · ${s.wp.plugins} plugins (${s.wp.activePlugins} active)</span>` : ''}</div>
+      </div>
+      <h2 class="sect">${g.open.length ? `Issues to fix <span class="count">${g.open.length}</span>` : 'Issues to fix'}</h2>
+      ${g.open.length ? `<section class="igrid">${g.open.map(i => issueCard(s, i, can)).join('')}</section>` : `<div class="empty good" style="padding:28px">✓ Nothing to fix on this site right now.</div>`}
+      ${g.fixed.length ? `<h2 class="sect">Fixed recently</h2><ul class="flist">${g.fixed.map(i => `<li><span><span class="good">✓</span> ${esc(i.title)}</span><span class="ver">confirmed ${esc(ago(i.state.at))}</span></li>`).join('')}</ul>` : ''}
+      ${g.ignored.length ? `<details class="more"><summary><h2 class="sect" style="margin:0">Ignored <span class="count">${g.ignored.length}</span></h2></summary><section class="igrid" style="margin-top:12px">${g.ignored.map(i => issueCard(s, i, can)).join('')}</section></details>` : ''}
+      ${passed.length ? `<details class="more"><summary><h2 class="sect" style="margin:0">Passed checks <span class="count">${passed.length}</span></h2></summary><ul class="flist" style="margin-top:8px">${passed.map(c => `<li><span><span class="good">✓</span> ${esc(c.label)}</span><span class="ver">${esc(c.detail)}</span></li>`).join('')}</ul></details>` : ''}
+      ${events(s)}
+    </div>`;
   }
 
   function tiles(sites) {
@@ -108,7 +185,9 @@
     const up = sites.filter(s => s.status === 'up').length;
     const ms = sites.filter(s => s.status === 'up' && s.ms != null).map(s => s.ms);
     const avg = ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null;
-    const upd = sites.reduce((n, s) => n + (s.wp ? s.wp.updates.length : 0), 0);
+    const connected = sites.filter(s => s.wp);
+    const upd = connected.reduce((n, s) => n + s.wp.updates.length, 0);
+    const issues = sites.reduce((n, s) => n + issueGroups(s).open.filter(i => i.sev !== 'info').length, 0);
     const secs = sites.filter(s => s.security);
     const avgScore = secs.length ? Math.round(secs.reduce((a, s) => a + s.security.score, 0) / secs.length) : null;
     const ssl = sites.filter(s => s.security && s.security.sslDays != null).map(s => s.security.sslDays);
@@ -116,30 +195,71 @@
     const t = [
       [`${up}<small> / ${sites.length}</small>`, 'Sites up', known.length && up < known.length ? '#FF6B6B' : '#3DD68C'],
       [avg != null ? `${avg}<small> ms</small>` : '—', 'Avg response', speedColor(avg)],
-      [String(upd), 'Updates waiting', upd ? '#F5B94A' : '#3DD68C'],
+      [String(issues), 'Issues to fix', issues ? '#F5B94A' : '#3DD68C'],
+      [connected.length ? `${upd}${connected.length < sites.length ? `<small> · ${connected.length}/${sites.length} connected</small>` : ''}` : '—', connected.length ? 'Updates waiting' : 'Updates · not connected', !connected.length ? '#8B97A6' : upd ? '#F5B94A' : '#3DD68C'],
       [avgScore != null ? `${avgScore}<small> / 100</small>` : '—', 'Avg security score', avgScore == null ? '#E6EAF0' : avgScore >= 80 ? '#3DD68C' : avgScore >= 65 ? '#F5B94A' : '#FF6B6B'],
       [minSsl != null ? `${minSsl}<small> days</small>` : '—', 'Soonest SSL expiry', minSsl != null && minSsl <= 14 ? '#FF6B6B' : '#E6EAF0']
     ];
     return `<section class="tiles">${t.map(([n, l, c]) => `<div class="tile"><div class="n mono" style="color:${c}">${n}</div><div class="l">${esc(l)}</div></div>`).join('')}</section>`;
   }
 
-  /* opts: { subtitle, actionsHtml, notices:[{text,kind}] } */
+  /* opts: { subtitle, actionsHtml, notices:[{text,kind}], liveOff,
+             onCheckSite(domain), onSetIssue(domain, id, status) }  – without handlers the view is read-only */
   function render(root, snap, opts = {}) {
+    root._sm = { snap, opts };
+    bind(root);
     const sites = (snap && snap.sites) || [];
+    const sel = root.dataset.sel ? sites.find(s => s.domain === root.dataset.sel) : null;
+    if (root.dataset.sel && !sel) delete root.dataset.sel;
+    const can = !!(opts.onSetIssue && opts.onCheckSite);
     const down = sites.filter(s => s.status === 'down');
     const notices = (opts.notices || []).slice();
     if (down.length) notices.unshift({ text: `${down.length === 1 ? 'A site is' : down.length + ' sites are'} down: ${down.map(s => s.domain).join(', ')}`, kind: 'bad' });
-    const open = new Set([...root.querySelectorAll('details[open]')].map(d => d.closest('.card').querySelector('.dom').textContent));
+    // keep open/closed state of collapsible sections across refreshes
+    const openKeys = new Set([...root.querySelectorAll('details')].map((d, n) => (d.open ? 'o' : 'c') + n));
+    const hadDetails = root.querySelectorAll('details').length;
+    const wasSel = root._lastSel;
     root.classList.add('smd');
     root.innerHTML = `<div class="wrap">
       <header class="hdr"><div class="brand"><div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5EE6C8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
         <div><h1>Site Monitor</h1><div class="sub"><span class="live ${opts.liveOff ? 'off' : ''}"></span>${opts.subtitle || ''}</div></div></div>
         <div>${opts.actionsHtml || ''}</div></header>
       ${notices.map(n => `<div class="alert ${n.kind === 'bad' ? '' : 'info'}" role="alert">${esc(n.text)}</div>`).join('')}
-      ${tiles(sites)}
-      ${sites.length ? `<section class="grid">${sites.map(card).join('')}</section>` : `<div class="empty">No sites yet. Add them in Settings.</div>`}
+      ${sel ? detail(sel, can) : `${tiles(sites)}
+      ${sites.length ? `<section class="grid">${sites.map(card).join('')}</section>` : `<div class="empty">No sites yet. Add them in Settings.</div>`}`}
     </div>`;
-    root.querySelectorAll('.card').forEach(c => { if (open.has(c.querySelector('.dom').textContent)) { const d = c.querySelector('details'); if (d) d.open = true; } });
+    const ds = root.querySelectorAll('details');
+    if (wasSel === (sel && sel.domain) && hadDetails === ds.length) ds.forEach((d, n) => { d.open = openKeys.has('o' + n); });
+    if (wasSel !== (sel && sel.domain)) window.scrollTo(0, 0);
+    root._lastSel = sel && sel.domain;
+  }
+
+  function bind(root) {
+    if (root._smBound) return;
+    root._smBound = true;
+    const rerender = () => render(root, root._sm.snap, root._sm.opts);
+    root.addEventListener('click', e => {
+      const t = e.target;
+      const copy = t.closest('[data-copy]');
+      if (copy) { try { navigator.clipboard.writeText(copy.dataset.copy); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); } catch (err) {} return; }
+      if (t.closest('[data-back]')) { delete root.dataset.sel; rerender(); return; }
+      const act = t.closest('[data-act]');
+      if (act) {
+        const o = root._sm.opts, d = root.dataset.sel;
+        if (act.dataset.act === 'check' && o.onCheckSite) o.onCheckSite(d);
+        else if (o.onSetIssue) o.onSetIssue(d, act.dataset.issue, act.dataset.act);
+        return;
+      }
+      if (t.closest('a,button,summary,input,select,textarea')) return;
+      const c = t.closest('[data-open]');
+      if (c) { root.dataset.sel = c.dataset.open; rerender(); }
+    });
+    root.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && e.target.matches('[data-open]')) { root.dataset.sel = e.target.dataset.open; rerender(); }
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && root.dataset.sel && !document.querySelector('dialog[open]')) { delete root.dataset.sel; rerender(); }
+    });
   }
 
   window.SMDash = { render, esc, ago };

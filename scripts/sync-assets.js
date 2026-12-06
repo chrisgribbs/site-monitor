@@ -6,6 +6,6 @@ const root = path.join(__dirname, '..');
 const src = path.join(root, 'app', 'src', 'ui');
 for (const dest of [path.join(root, 'plugin', 'site-status-reporter', 'assets'), path.join(root, 'web')]) {
   fs.mkdirSync(dest, { recursive: true });
-  for (const f of ['dashboard.js', 'dashboard.css']) fs.copyFileSync(path.join(src, f), path.join(dest, f));
+  for (const f of ['issues.js', 'dashboard.js', 'dashboard.css']) fs.copyFileSync(path.join(src, f), path.join(dest, f));
 }
 console.log('Dashboard assets synced to plugin and web.');

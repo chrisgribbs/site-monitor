@@ -1,6 +1,6 @@
 {
   "name": "site-monitor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Monitors your WordPress sites: uptime, response time, updates and daily security checks.",
   "main": "src/main.js",
   "scripts": {
