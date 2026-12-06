@@ -137,6 +137,7 @@
   }
 
   /* ---------- issue card ---------- */
+  let askOn = false;
   function issueCard(s, i, can) {
     const [sevName, col, bg] = SEV[i.sev];
     const st = i.state && i.state.status;
@@ -152,6 +153,7 @@
       else btns = `<button class="primary" data-act="resolved" data-issue="${esc(i.id)}" ${s.busy ? 'disabled' : ''}>${st === 'reopened' ? 'I\'ve fixed it – check again' : 'Mark as resolved'}</button>
         <button data-act="ignored" data-issue="${esc(i.id)}">Ignore</button>`;
       btns += `<button data-act="check" ${s.busy ? 'disabled' : ''} title="Run this site's checks again now">${s.busy ? 'Checking…' : 'Check again'}</button>`;
+      if (askOn) btns += `<button class="ask" data-act="ask" data-issue="${esc(i.id)}" title="Get advice for this site from AI">✦ Ask AI</button>`;
     }
     return `<article class="icard" style="border-top:3px solid ${col}">
       <div class="ihead"><span class="chip" style="color:${col};background:${bg}">${esc(sevName)}</span>${chip}</div>
@@ -220,6 +222,7 @@
     const sel = root.dataset.sel ? sites.find(s => s.domain === root.dataset.sel) : null;
     if (root.dataset.sel && !sel) delete root.dataset.sel;
     const can = !!(opts.onSetIssue && opts.onCheckSite);
+    askOn = !!opts.onAskAI;
     const down = sites.filter(s => s.status === 'down');
     const notices = (opts.notices || []).slice();
     const ordered = down.concat(sites.filter(s => s.status !== 'down'));
@@ -260,6 +263,7 @@
       if (act) {
         const o = root._sm.opts, d = root.dataset.sel;
         if (act.dataset.act === 'check' && o.onCheckSite) o.onCheckSite(d);
+        else if (act.dataset.act === 'ask') { if (o.onAskAI) o.onAskAI(d, act.dataset.issue); }
         else if (o.onSetIssue) o.onSetIssue(d, act.dataset.issue, act.dataset.act);
         return;
       }

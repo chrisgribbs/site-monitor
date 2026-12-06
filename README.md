@@ -27,6 +27,12 @@ The app only checks while the PC is on, awake and online. If the PC has no inter
 2. **App:** download `Site-Monitor-Setup-x.y.z.exe` from the latest release and run it. Windows may show "Windows protected your PC" because the app is not code-signed. Click **More info → Run anyway**. Then open Settings and paste each site's key.
 3. **Online dashboard (optional):** in the app's Settings, choose an *Online dashboard site*. After the next check, that site's WordPress admin shows a **Site Monitor** menu, and Tools → Site Status Reporter shows a **view key** for the web page.
 
+## AI help (optional)
+
+Every issue card has an **Ask AI** button. It opens a chat that already knows the site's WordPress version, plugins and check results, and gives step-by-step advice for that site.
+
+Turn it on under **Settings → AI help → Sign in with OpenRouter**. Your browser opens, you approve, and the app gets its own OpenRouter key, which is stored encrypted on the PC. Pasting an API key also works. Questions are billed to your OpenRouter credit. The model defaults to `openrouter/auto`, and you can change it in Settings. Passwords and site keys are never sent.
+
 ## Updates
 
 Everything updates from this repo's GitHub Releases:

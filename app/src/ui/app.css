@@ -27,3 +27,21 @@ label.check input{width:auto;margin:0}
 .tres.ok{color:#3DD68C;background:rgba(61,214,140,.10)}
 .tres.bad{color:#FF6B6B;background:rgba(255,107,107,.10)}
 .tres[hidden]{display:none}
+.aidlg{width:min(760px,calc(100% - 32px));max-height:calc(100vh - 60px);display:none;flex-direction:column}
+.aidlg[open]{display:flex}
+.aihead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.aihead h2{margin:0;font-size:18px}
+.ailog{flex:1;overflow:auto;margin:14px 0;display:flex;flex-direction:column;gap:12px;min-height:200px}
+.msg{padding:12px 14px;border-radius:12px;font-size:14px;line-height:1.55}
+.msg.user{background:#18202A;align-self:flex-end;max-width:85%}
+.msg.assistant{background:rgba(167,139,250,.07);border:1px solid rgba(167,139,250,.25)}
+.msg.err{background:rgba(255,107,107,.10);color:#FF6B6B}
+.msg p{margin:0 0 8px}.msg p:last-child{margin:0}
+.msg ol,.msg ul{margin:4px 0 8px;padding-left:22px}
+.msg li{margin:3px 0}
+.msg code{font-family:Consolas,monospace;background:#0B0F14;padding:1px 5px;border-radius:4px;font-size:12.5px}
+.msg pre{background:#0B0F14;border:1px solid #2C3846;border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-all;font-size:12.5px;margin:6px 0}
+.msg .model{font-size:11px;color:#8B97A6;margin-top:6px}
+.aiform{display:flex;gap:8px;align-items:flex-end}
+.aiform textarea{flex:1;resize:vertical;font:14px "Segoe UI",system-ui,sans-serif;padding:10px;border:1px solid #2C3846;border-radius:8px;background:#0B0F14;color:#E6EAF0}
+.typing{color:#8B97A6;font-size:13px}

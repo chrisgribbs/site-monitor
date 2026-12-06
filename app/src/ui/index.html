@@ -34,6 +34,18 @@
     <label class="check"><input id="notify" type="checkbox"> Show Windows notifications (site down/up, new updates, SSL expiring)</label>
     <label class="check"><input id="startAtLogin" type="checkbox"> Start Site Monitor when Windows starts (runs in the tray)</label>
 
+    <h3>AI help (OpenRouter)</h3>
+    <div id="aiOff">
+      <div class="keyline"><button type="button" id="aiSignIn" class="primary">Sign in with OpenRouter</button><span class="hint" style="margin:0">Opens your browser. Approve it there and you're done. Free to sign in; questions use your OpenRouter credit.</span></div>
+      <details style="margin-top:8px"><summary class="hint" style="cursor:pointer">Or paste an API key instead</summary>
+        <div class="keyline"><input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-…"><button type="button" id="aiTestBtn" class="ghost">Test</button></div>
+      </details>
+    </div>
+    <div id="aiOn" class="keyline" hidden><span id="aiStatus" class="hint" style="flex:1;margin:0;font-size:13px"></span><button type="button" id="aiTestOn" class="ghost">Test</button><button type="button" id="aiSignOut" class="ghost">Sign out</button></div>
+    <div id="aiRes" class="tres" hidden></div>
+    <label for="aiModel">AI model <span class="hint">(leave as openrouter/auto to let OpenRouter pick, or enter a model ID such as anthropic/claude-sonnet-4.5)</span></label>
+    <input id="aiModel" autocomplete="off" spellcheck="false">
+
     <h3>Updates</h3>
     <div class="keyline"><span id="updStatus" class="hint" style="flex:1;margin:0;font-size:13px"></span><button type="button" id="updCheck" class="ghost">Check for updates</button></div>
 
@@ -42,6 +54,16 @@
       <button value="save" class="primary">Save and check now</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="ai" class="aidlg">
+  <div class="aihead"><div><h2 id="aiTitle">Ask AI</h2><div id="aiSub" class="hint"></div></div><button type="button" id="aiClose" class="ghost" aria-label="Close">✕</button></div>
+  <div id="aiLog" class="ailog" aria-live="polite"></div>
+  <form id="aiForm" class="aiform">
+    <textarea id="aiInput" rows="2" placeholder="Ask a follow-up, e.g. “I can't find that setting”" required></textarea>
+    <button class="primary" id="aiSend">Send</button>
+  </form>
+  <div class="hint" style="margin-top:6px">Sends this site's check results and plugin list to OpenRouter. Never sends passwords or keys.</div>
 </dialog>
 
 <template id="siteRow">

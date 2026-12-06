@@ -48,6 +48,7 @@ function draw(ps) {
     notices,
     onCheckSite: d => window.sm.checkSite(d),
     onSetIssue: (d, id, status) => window.sm.setIssue(d, id, status).then(draw),
+    onAskAI: (d, id) => openAsk(d, id),
     topHtml: updateBanner(ps.update),
     actionsHtml: `<div class="actions"><button id="checkBtn" ${ps.running ? 'disabled' : ''}>${ps.running ? 'Checking…' : 'Check now'}</button><button id="setBtn">Settings</button></div>`
   });
@@ -102,6 +103,7 @@ function openSettings() {
   $('notify').checked = c.notify;
   $('startAtLogin').checked = c.startAtLogin;
   $('uptRes').hidden = true;
+  aiSettings();
   $('updStatus').textContent = updateText(current);
   $('settings').showModal();
 }
@@ -124,7 +126,7 @@ $('settingsForm').addEventListener('submit', async e => {
   const uk = $('uptimeKey').value.trim();
   const ps = await window.sm.saveSettings({
     sites, intervalMin: $('interval').value, hub: $('hub').value,
-    uptimeKey: uk || undefined, notify: $('notify').checked, startAtLogin: $('startAtLogin').checked
+    uptimeKey: uk || undefined, aiKey: $('aiKey').value.trim() || undefined, aiModel: $('aiModel').value, notify: $('notify').checked, startAtLogin: $('startAtLogin').checked
   });
   draw(ps);
 });
@@ -135,3 +137,96 @@ window.sm.get().then(ps => {
   if (!ps.cfg.sites.some(s => s.hasKey)) setTimeout(openSettings, 500);
 });
 setInterval(() => { if (current) draw(current); }, 60000); // keep "x min ago" fresh
+
+/* ---------- AI settings ---------- */
+function aiSettings() {
+  const c = current.cfg;
+  $('aiOn').hidden = !c.ai; $('aiOff').hidden = !!c.ai;
+  $('aiStatus').textContent = c.ai ? (c.aiVia === 'key' ? '✓ Using a pasted OpenRouter API key' : '✓ Signed in to OpenRouter') : '';
+  $('aiKey').value = '';
+  $('aiModel').value = c.aiModel || 'openrouter/auto';
+  $('aiRes').hidden = true;
+}
+$('aiSignIn').onclick = async () => {
+  $('aiSignIn').disabled = true;
+  $('aiRes').hidden = false; $('aiRes').className = 'tres'; $('aiRes').textContent = 'Your browser has opened OpenRouter. Sign in and click Authorize, then come back here…';
+  const r = await window.sm.aiSignIn();
+  $('aiSignIn').disabled = false;
+  current = await window.sm.get();
+  aiSettings();
+  showResult($('aiRes'), r);
+};
+$('aiSignOut').onclick = async () => { current = await window.sm.aiSignOut(); aiSettings(); };
+const aiTest = async key => {
+  $('aiRes').hidden = false; $('aiRes').className = 'tres'; $('aiRes').textContent = 'Testing…';
+  showResult($('aiRes'), await window.sm.aiTest(key));
+};
+$('aiTestBtn').onclick = () => aiTest($('aiKey').value);
+$('aiTestOn').onclick = () => aiTest('');
+
+/* ---------- Ask AI chat ---------- */
+let chat = null;
+
+function md(text) {
+  const e = SMDash.esc;
+  const blocks = String(text).split(/```[a-z]*\n?/);
+  return blocks.map((b, n) => {
+    if (n % 2) return `<pre>${e(b.replace(/\n$/, ''))}</pre>`;
+    const inline = t => e(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+    const out = []; let list = null;
+    for (const line of b.split('\n')) {
+      const ol = line.match(/^\s*\d+[.)]\s+(.*)/), ul = line.match(/^\s*[-*•]\s+(.*)/), h = line.match(/^#{1,4}\s+(.*)/);
+      if (ol || ul) {
+        const tag = ol ? 'ol' : 'ul';
+        if (!list || list.tag !== tag) { if (list) out.push(`</${list.tag}>`); out.push(`<${tag}>`); list = { tag }; }
+        out.push(`<li>${inline((ol || ul)[1])}</li>`);
+        continue;
+      }
+      if (list) { out.push(`</${list.tag}>`); list = null; }
+      if (h) out.push(`<p><b>${inline(h[1])}</b></p>`);
+      else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+    }
+    if (list) out.push(`</${list.tag}>`);
+    return out.join('');
+  }).join('');
+}
+
+function drawChat(thinking) {
+  $('aiLog').innerHTML = chat.messages.map((m, n) => n === 0 ? '' : `<div class="msg ${m.role}">${m.role === 'assistant' ? md(m.content) + (m.model ? `<div class="model">${SMDash.esc(m.model)}</div>` : '') : SMDash.esc(m.content)}</div>`).join('')
+    + (chat.error ? `<div class="msg err">${SMDash.esc(chat.error)}</div>` : '')
+    + (thinking ? '<div class="typing">Thinking…</div>' : '');
+  $('aiLog').scrollTop = $('aiLog').scrollHeight;
+  $('aiSend').disabled = !!thinking;
+}
+
+async function sendChat() {
+  chat.error = null;
+  drawChat(true);
+  const r = await window.sm.aiAsk(chat.domain, chat.issue, chat.messages.map(({ role, content }) => ({ role, content })));
+  if (r.ok) chat.messages.push({ role: 'assistant', content: r.text, model: r.model });
+  else chat.error = r.text;
+  drawChat(false);
+}
+
+function openAsk(domain, issueId) {
+  if (!current.cfg.ai) { openSettings(); setTimeout(() => { $('aiSignIn').scrollIntoView({ block: 'center' }); $('aiSignIn').focus(); }, 100); return; }
+  const site = current.snapshot.sites.find(s => s.domain === domain);
+  const issue = site && SMIssues.forSite(site).find(i => i.id === issueId);
+  const title = issue ? issue.title : issueId;
+  chat = { domain, issue: issueId, messages: [{ role: 'user', content: `Help me fix "${title}" on ${domain}.${issue && issue.detail ? ' What Site Monitor found: ' + issue.detail + '.' : ''} Give me the exact steps for my site.` }] };
+  $('aiTitle').textContent = 'Ask AI: ' + title;
+  $('aiSub').textContent = site ? `${site.name} · ${domain}` : domain;
+  $('aiInput').value = '';
+  $('ai').showModal();
+  sendChat();
+}
+$('aiClose').onclick = () => $('ai').close();
+$('aiForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const q = $('aiInput').value.trim();
+  if (!q || !chat || $('aiSend').disabled) return;
+  chat.messages.push({ role: 'user', content: q });
+  $('aiInput').value = '';
+  sendChat();
+});
+$('aiInput').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('aiForm').requestSubmit(); } });

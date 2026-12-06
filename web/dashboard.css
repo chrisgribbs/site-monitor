@@ -105,3 +105,5 @@
 .smd .upd .t div{color:var(--muted);font-size:13px}
 .smd .bar{height:4px;background:var(--line);border-radius:4px;margin-top:6px;overflow:hidden}
 .smd .bar i{display:block;height:100%;background:var(--accent)}
+.smd button.ask{border-color:rgba(167,139,250,.5);color:#C4B5FD;background:rgba(167,139,250,.08)}
+.smd button.ask:hover{border-color:#A78BFA}

@@ -3,6 +3,7 @@ const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, shell, safeStorag
 const path = require('path');
 const fs = require('fs');
 const M = require('./monitor');
+const AI = require('./ai');
 const I = require('./ui/issues');
 
 /* Auto-update from GitHub releases (chrisgribbs/site-monitor). */
@@ -64,7 +65,7 @@ const DEFAULT_SITES = [
   { name: 'Evolation Students', domain: 'students.evolation.com.au' }
 ];
 
-let cfg = { sites: DEFAULT_SITES.map(s => ({ ...s, key: '' })), intervalMin: 5, uptimeKey: '', hub: '', notify: true, startAtLogin: true };
+let cfg = { sites: DEFAULT_SITES.map(s => ({ ...s, key: '' })), intervalMin: 5, uptimeKey: '', hub: '', notify: true, startAtLogin: true, aiKey: '', aiModel: 'openrouter/auto', aiVia: '' };
 let state = { sites: {}, issueStates: {}, online: true, lastCycle: 0, lastSync: 0, syncError: null, uptimeError: null };
 let win = null, tray = null, timer = null, running = false, quitting = false;
 
@@ -83,11 +84,11 @@ const dec = v => {
 function loadCfg() {
   try {
     const raw = JSON.parse(fs.readFileSync(CFG_FILE(), 'utf8'));
-    cfg = { ...cfg, ...raw, uptimeKey: dec(raw.uptimeKey), sites: (raw.sites || cfg.sites).map(s => ({ ...s, key: dec(s.key) })) };
+    cfg = { ...cfg, ...raw, uptimeKey: dec(raw.uptimeKey), aiKey: dec(raw.aiKey), sites: (raw.sites || cfg.sites).map(s => ({ ...s, key: dec(s.key) })) };
   } catch (e) { /* first run */ }
 }
 function saveCfg() {
-  const out = { ...cfg, uptimeKey: enc(cfg.uptimeKey), sites: cfg.sites.map(s => ({ ...s, key: enc(s.key) })) };
+  const out = { ...cfg, uptimeKey: enc(cfg.uptimeKey), aiKey: enc(cfg.aiKey), sites: cfg.sites.map(s => ({ ...s, key: enc(s.key) })) };
   fs.mkdirSync(DATA(), { recursive: true });
   fs.writeFileSync(CFG_FILE(), JSON.stringify(out, null, 1));
 }
@@ -123,7 +124,7 @@ function send() { if (win && !win.isDestroyed()) win.webContents.send('state', p
 
 function publicState() {
   return {
-    cfg: { ...cfg, uptimeKey: cfg.uptimeKey ? '••••' : '', sites: cfg.sites.map(s => ({ name: s.name, domain: s.domain, hasKey: !!s.key })) },
+    cfg: { ...cfg, uptimeKey: cfg.uptimeKey ? '••••' : '', aiKey: cfg.aiKey ? '••••' : '', ai: !!cfg.aiKey, sites: cfg.sites.map(s => ({ name: s.name, domain: s.domain, hasKey: !!s.key })) },
     snapshot: buildSnapshot(), syncError: state.syncError, lastSync: state.lastSync, uptimeError: state.uptimeError, running, version: app.getVersion(), update: updateInfo
   };
 }
@@ -322,6 +323,26 @@ ipcMain.handle('test-uptime', async (e, key) => {
   const matched = cfg.sites.filter(s => doms.includes(s.domain)).length;
   return { ok: true, text: `Connected · ${r.monitors.length} monitor${r.monitors.length === 1 ? '' : 's'} · ${matched} of ${cfg.sites.length} of your sites matched` };
 });
+/* ---------- AI (OpenRouter) ---------- */
+ipcMain.handle('ai-signin', async () => {
+  try {
+    const key = await AI.signIn(url => shell.openExternal(url));
+    cfg.aiKey = key; cfg.aiVia = 'signin'; saveCfg(); send();
+    showWindow();
+    return { ok: true, text: 'Signed in to OpenRouter.' };
+  } catch (e) { return { ok: false, text: e.message }; }
+});
+ipcMain.handle('ai-signout', () => { cfg.aiKey = ''; cfg.aiVia = ''; saveCfg(); send(); return publicState(); });
+ipcMain.handle('ai-test', async (e, key) => AI.testKey(String(key || '').trim() || cfg.aiKey));
+ipcMain.handle('ai-ask', async (e, domain, issueId, messages) => {
+  if (!cfg.aiKey) return { ok: false, text: 'Sign in to OpenRouter in Settings first.' };
+  const site = cfg.sites.find(s => s.domain === String(domain));
+  if (!site) return { ok: false, text: 'Unknown site.' };
+  const snap = siteSnap(site);
+  const issue = I.forSite(snap).find(i => i.id === issueId) || (I.GUIDES[issueId] ? { id: issueId, ...I.GUIDES[issueId] } : null);
+  const plugins = ((siteState(site.domain).report || {}).plugins || []).map(p => `${p.name} ${p.version}${p.active ? '' : ' (inactive)'}${p.update ? ' → ' + p.update + ' available' : ''}`);
+  return AI.ask(cfg.aiKey, cfg.aiModel, { site: snap, issue, plugins }, (messages || []).slice(-20));
+});
 ipcMain.handle('check-now', () => { cycle({ full: true }); return true; });
 ipcMain.handle('check-site', (e, domain) => { checkOne(String(domain)); return true; });
 ipcMain.handle('set-issue', (e, domain, id, status) => {
@@ -346,6 +367,8 @@ ipcMain.handle('save-settings', (e, s) => {
   cfg.intervalMin = Math.max(1, Math.min(60, parseInt(s.intervalMin, 10) || 5));
   cfg.hub = clean(s.hub);
   cfg.notify = !!s.notify;
+  if (s.aiModel !== undefined) cfg.aiModel = String(s.aiModel).trim().slice(0, 100) || 'openrouter/auto';
+  if (s.aiKey) { cfg.aiKey = String(s.aiKey).trim(); cfg.aiVia = 'key'; }
   cfg.startAtLogin = !!s.startAtLogin;
   for (const d of Object.keys(state.sites)) if (!cfg.sites.some(x => x.domain === d)) { delete state.sites[d]; delete state.issueStates[d]; }
   saveCfg(); applyLogin(); schedule();
