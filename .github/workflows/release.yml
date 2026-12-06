@@ -1,19 +1,48 @@
-# Builds and publishes a release when you push a tag like v1.0.1.
+# Publishes a release whenever app/package.json has a version with no release yet.
+# So releasing = bump the version and push to main. No tag needed; GitHub creates it.
 # The release holds:
-#   - Site-Monitor-Setup-x.y.z.exe + latest.yml  -> the Windows app updates itself from these
-#   - Site-Monitor-Portable-x.y.z.exe            -> no-install version (does not self-update)
-#   - site-status-reporter.zip + .json           -> WordPress sites update the plugin from these
+#   - Site-Monitor-Setup-x.y.z.exe + latest.yml + .blockmap  -> the Windows app updates itself from these
+#   - Site-Monitor-Portable-x.y.z.exe                         -> no-install version (does not self-update)
+#   - site-status-reporter.zip + .json                        -> WordPress sites update the plugin from these
 name: Release
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['app/**', 'plugin/**', 'scripts/**', '.github/workflows/release.yml']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      needed: ${{ steps.v.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./app/package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$V already exists - nothing to do. Bump app/package.json to release."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   windows-app:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,43 +51,45 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - name: Check tag matches app version
-        shell: bash
-        run: |
-          V=$(node -p "require('./app/package.json').version")
-          [ "v$V" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} does not match app/package.json version $V"; exit 1; }
       - run: node scripts/sync-assets.js
       - run: npm ci
         working-directory: app
-      - name: Build installer and publish release
+      - name: Build installer
         working-directory: app
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis --publish always
+        run: npx electron-builder --win nsis --publish never
       - name: Build portable exe
         working-directory: app
-        run: npx electron-builder --win portable --publish never "-c.portable.artifactName=Site-Monitor-Portable-`${version}.`${ext}"
         shell: pwsh
-      - name: Attach portable exe
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" app/dist/Site-Monitor-Portable-*.exe --clobber
+        run: npx electron-builder --win portable --publish never "-c.portable.artifactName=Site-Monitor-Portable-`${version}.`${ext}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            app/dist/*.exe
+            app/dist/*.blockmap
+            app/dist/latest.yml
 
-  wordpress-plugin:
+  publish:
+    needs: [check, windows-app]
     runs-on: ubuntu-latest
-    needs: windows-app
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: out
       - run: node scripts/sync-assets.js
       - name: Package plugin
         run: |
-          V=$(grep -m1 -E '^\s*\*\s*Version:' plugin/site-status-reporter/site-status-reporter.php | sed -E 's/.*Version:\s*//; s/\s+$//')
-          R=$(grep -m1 -E '^\s*\*\s*Requires at least:' plugin/site-status-reporter/site-status-reporter.php | sed -E 's/.*Requires at least:\s*//; s/\s+$//')
-          (cd plugin && zip -qr ../site-status-reporter.zip site-status-reporter)
-          node -e "require('fs').writeFileSync('site-status-reporter.json', JSON.stringify({version:'$V',requires:'$R',notes:'See release ${GITHUB_REF_NAME} on GitHub.'}))"
-          cat site-status-reporter.json
-      - name: Attach plugin to release
+          PV=$(grep -m1 -E '^\s*\*\s*Version:' plugin/site-status-reporter/site-status-reporter.php | sed -E 's/.*Version:\s*//; s/\s+$//')
+          PR=$(grep -m1 -E '^\s*\*\s*Requires at least:' plugin/site-status-reporter/site-status-reporter.php | sed -E 's/.*Requires at least:\s*//; s/\s+$//')
+          (cd plugin && zip -qr ../out/site-status-reporter.zip site-status-reporter)
+          node -e "require('fs').writeFileSync('out/site-status-reporter.json', JSON.stringify({version:'$PV',requires:'$PR',notes:'Released with Site Monitor v${{ needs.check.outputs.version }}.'}))"
+          ls -la out
+      - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" site-status-reporter.zip site-status-reporter.json --clobber
+        run: |
+          V="${{ needs.check.outputs.version }}"
+          gh release create "v$V" out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Site Monitor $V" \
+            --notes "Windows app $V (installer updates itself; portable does not) and the Site Status Reporter WordPress plugin."

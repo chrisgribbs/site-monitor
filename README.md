@@ -38,8 +38,8 @@ Everything updates from this repo's GitHub Releases:
 ### Releasing a new version
 
 1. Bump `version` in `app/package.json`. If the plugin changed, also bump `Version:` and `SSR_VERSION` in `plugin/site-status-reporter/site-status-reporter.php`.
-2. Commit, then tag and push: `git tag v1.0.1 && git push origin main --tags`.
-3. The **Release** workflow builds the installer on Windows and publishes the release with the app, portable exe and plugin zip.
+2. Commit and push to `main`.
+3. The **Release** workflow sees a version with no release yet, builds the installer on Windows, and publishes release `vX.Y.Z` with the app, portable exe and plugin zip. Pushes that don't change the version publish nothing.
 
 The repo must stay **public** so the app and plugin can download updates without a login.
 
