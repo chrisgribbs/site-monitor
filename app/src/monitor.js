@@ -67,7 +67,7 @@ async function getReport(domain, key) {
     try {
       const { r } = await timed(u, { headers: { 'X-SSR-Key': key }, cache: 'no-store' }, 30000);
       if (r.status === 404) { last = 'Reporter plugin not found – is it activated?'; continue; }
-      if (r.status === 401 || r.status === 403) return { error: 'Key rejected – recheck the key in Settings' };
+      if (r.status === 401 || r.status === 403) return { error: 'Key rejected – copy it again from Tools → Site Status Reporter in WordPress' };
       if (!r.ok) return { error: `Site responded with error ${r.status}` };
       return { data: await r.json(), error: null };
     } catch (e) { last = errText(e); }

@@ -1,3 +1,4 @@
+*,*::before,*::after{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#0B0F14}
 button{font:inherit;font-size:13.5px;border:1px solid #2C3846;background:#18202A;color:#E6EAF0;padding:8px 14px;border-radius:9px;cursor:pointer}
 button:hover{border-color:#5EE6C8}
@@ -13,9 +14,16 @@ dialog h3{margin:18px 0 8px;font-size:12px;text-transform:uppercase;letter-spaci
 label{display:block;font-size:13px;font-weight:600;margin-top:14px}
 input,select{width:100%;margin-top:5px;font:13px "Segoe UI",system-ui,sans-serif;padding:9px 10px;border:1px solid #2C3846;border-radius:8px;background:#0B0F14;color:#E6EAF0}
 input:focus,select:focus{outline:2px solid #5EE6C8;outline-offset:0;border-color:transparent}
-.siterow{display:grid;grid-template-columns:1fr 1.2fr 1.2fr auto;gap:8px;margin-bottom:8px}
+.siterow{display:grid;grid-template-columns:1fr 1.2fr 1.2fr auto auto;gap:8px;margin-bottom:10px;align-items:center}
+.siterow .tres{grid-column:1/-1}
 .siterow input{margin:0}
 .two{display:grid;grid-template-columns:180px 1fr;gap:16px}
 label.check{display:flex;gap:10px;align-items:center;font-weight:400}
 label.check input{width:auto;margin:0}
 .row{display:flex;gap:8px;justify-content:flex-end;margin-top:22px}
+.keyline{display:flex;gap:8px;align-items:center;margin-top:5px}
+.keyline input{margin:0}
+.tres{font-size:12.5px;color:#8B97A6;padding:6px 10px;border-radius:8px;background:#0B0F14;margin-top:4px}
+.tres.ok{color:#3DD68C;background:rgba(61,214,140,.10)}
+.tres.bad{color:#FF6B6B;background:rgba(255,107,107,.10)}
+.tres[hidden]{display:none}

@@ -87,6 +87,13 @@
     return { open, ignored, fixed };
   }
 
+  function hm(t) { return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+  function downStrip(s) {
+    if (s.status !== 'down') return '';
+    return `<div class="downbar" role="alert"><div class="dtitle">● SITE DOWN${s.since ? ` · for ${esc(dur(Date.now() - s.since))}` : ''}</div>
+      <div class="dsub">${s.since ? 'Since ' + esc(hm(s.since)) + ' · ' : ''}${esc(s.error || 'No response')}</div></div>`;
+  }
+
   function overview(s) {
     const down = s.status === 'down';
     const sec = s.security;
@@ -94,7 +101,7 @@
     const sslTxt = sec && sec.sslDays != null ? `${sec.sslDays} d` : '—';
     const sslCls = sec && sec.sslDays != null && sec.sslDays <= 14 ? 'err' : '';
     const uptime = s.robot && s.robot.uptime30 != null ? { v: s.robot.uptime30.toFixed(2) + '%', k: 'Uptime 30 d (24/7)' } : { v: s.uptime24 != null ? s.uptime24.toFixed(2) + '%' : '—', k: 'Uptime 24 h' };
-    return `${down && s.error ? `<div class="err">${esc(s.error)}${s.since ? ' · since ' + esc(new Date(s.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : ''}</div>` : ''}
+    return `${downStrip(s)}
       <div class="meter">${gauge(s.ms, down)}
         <div class="stats">
           <div class="stat"><div class="v mono">${esc(uptime.v)}</div><div class="k">${esc(uptime.k)}</div></div>
@@ -214,7 +221,11 @@
     const can = !!(opts.onSetIssue && opts.onCheckSite);
     const down = sites.filter(s => s.status === 'down');
     const notices = (opts.notices || []).slice();
-    if (down.length) notices.unshift({ text: `${down.length === 1 ? 'A site is' : down.length + ' sites are'} down: ${down.map(s => s.domain).join(', ')}`, kind: 'bad' });
+    const ordered = down.concat(sites.filter(s => s.status !== 'down'));
+    const downHtml = down.map(s => `<div class="downalert" data-open="${host(s.domain)}" role="alert" tabindex="0">
+        <span class="dot"></span><div style="flex:1"><b>${esc(s.name)} is DOWN</b> · ${esc(s.domain)}<div class="dsub">${s.since ? `Down for ${esc(dur(Date.now() - s.since))}, since ${esc(hm(s.since))}` : 'Not responding'} · ${esc(s.error || 'No response')}</div></div><span class="go">View →</span></div>`).join('');
+    const recovered = sites.filter(s => s.status === 'up' && s.lastRecovery && Date.now() - s.lastRecovery.t < 3600000)
+      .map(s => `<div class="alert ok-alert" role="status">✓ ${esc(s.name)} is back up · recovered at ${esc(hm(s.lastRecovery.t))}${s.lastRecovery.downFor ? ` after ${esc(dur(s.lastRecovery.downFor))} down` : ''}</div>`).join('');
     // keep open/closed state of collapsible sections across refreshes
     const openKeys = new Set([...root.querySelectorAll('details')].map((d, n) => (d.open ? 'o' : 'c') + n));
     const hadDetails = root.querySelectorAll('details').length;
@@ -224,9 +235,10 @@
       <header class="hdr"><div class="brand"><div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5EE6C8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
         <div><h1>Site Monitor</h1><div class="sub"><span class="live ${opts.liveOff ? 'off' : ''}"></span>${opts.subtitle || ''}</div></div></div>
         <div>${opts.actionsHtml || ''}</div></header>
+      ${opts.topHtml || ''}${downHtml}${recovered}
       ${notices.map(n => `<div class="alert ${n.kind === 'bad' ? '' : 'info'}" role="alert">${esc(n.text)}</div>`).join('')}
       ${sel ? detail(sel, can) : `${tiles(sites)}
-      ${sites.length ? `<section class="grid">${sites.map(card).join('')}</section>` : `<div class="empty">No sites yet. Add them in Settings.</div>`}`}
+      ${sites.length ? `<section class="grid">${ordered.map(card).join('')}</section>` : `<div class="empty">No sites yet. Add them in Settings.</div>`}`}
     </div>`;
     const ds = root.querySelectorAll('details');
     if (wasSel === (sel && sel.domain) && hadDetails === ds.length) ds.forEach((d, n) => { d.open = openKeys.has('o' + n); });

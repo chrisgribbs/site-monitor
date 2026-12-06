@@ -13,7 +13,7 @@
 <dialog id="settings">
   <form id="settingsForm" method="dialog">
     <h2>Settings</h2>
-    <p class="hint">Keys are encrypted on this PC with your Windows account. Leave a key box empty to keep the saved key.</p>
+    <p class="hint">Keys are encrypted on this PC with your Windows account. Leave a key box empty to keep the saved key. Click <b>Test</b> to check a key works before saving.</p>
 
     <h3>Sites</h3>
     <div id="siteRows"></div>
@@ -27,11 +27,15 @@
       </label>
     </div>
 
-    <label>UptimeRobot read-only API key <span class="hint">(optional – adds 24/7 uptime history while this PC is off)</span>
-      <input id="uptimeKey" type="password" autocomplete="off" spellcheck="false"></label>
+    <label for="uptimeKey">UptimeRobot read-only API key <span class="hint">(optional – adds 24/7 uptime history while this PC is off)</span></label>
+    <div class="keyline"><input id="uptimeKey" type="password" autocomplete="off" spellcheck="false"><button type="button" id="uptTest" class="ghost">Test</button></div>
+    <div id="uptRes" class="tres" hidden></div>
 
     <label class="check"><input id="notify" type="checkbox"> Show Windows notifications (site down/up, new updates, SSL expiring)</label>
     <label class="check"><input id="startAtLogin" type="checkbox"> Start Site Monitor when Windows starts (runs in the tray)</label>
+
+    <h3>Updates</h3>
+    <div class="keyline"><span id="updStatus" class="hint" style="flex:1;margin:0;font-size:13px"></span><button type="button" id="updCheck" class="ghost">Check for updates</button></div>
 
     <div class="row">
       <button value="cancel" class="ghost" formnovalidate>Cancel</button>
@@ -45,7 +49,9 @@
     <input class="sname" placeholder="Name" aria-label="Site name">
     <input class="sdomain" placeholder="example.com" aria-label="Domain" spellcheck="false">
     <input class="skey" type="password" placeholder="Reporter key" aria-label="Reporter key" autocomplete="off" spellcheck="false">
+    <button type="button" class="ghost test">Test</button>
     <button type="button" class="ghost del" aria-label="Remove site">✕</button>
+    <div class="tres" hidden></div>
   </div>
 </template>
 

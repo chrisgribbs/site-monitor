@@ -88,3 +88,20 @@
 .smd .flist{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:4px 16px}
 .smd .flist li:first-child{border-top:none}
 .smd details.more summary{padding:4px 0}
+/* down sites */
+.smd .downalert{display:flex;gap:14px;align-items:center;padding:14px 18px;border-radius:12px;background:#3A1416;border:1px solid #FF6B6B;color:#FFD9D9;cursor:pointer;font-size:15px}
+.smd .downalert b{color:#fff}
+.smd .downalert .dsub{font-size:13px;color:#FFB3B3;margin-top:2px}
+.smd .downalert .go{color:#fff;font-weight:600;font-size:13px}
+.smd .downalert .dot{width:14px;height:14px;border-radius:50%;background:#FF6B6B;flex:0 0 14px;animation:smdown 1.4s infinite}
+@keyframes smdown{0%{box-shadow:0 0 0 0 rgba(255,107,107,.7)}70%{box-shadow:0 0 0 12px rgba(255,107,107,0)}100%{box-shadow:0 0 0 0 rgba(255,107,107,0)}}
+.smd .card.down{background:linear-gradient(180deg,rgba(255,107,107,.10),var(--panel) 45%);border-color:#FF6B6B;border-width:2px}
+.smd .downbar{background:#FF6B6B;color:#2A0809;border-radius:10px;padding:10px 14px}
+.smd .downbar .dtitle{font-weight:800;letter-spacing:.04em;font-size:15px}
+.smd .downbar .dsub{font-size:13px;font-weight:500;margin-top:2px}
+.smd .alert.ok-alert{background:var(--okbg);color:var(--ok);border-color:rgba(61,214,140,.35)}
+.smd .upd{display:flex;gap:14px;align-items:center;padding:12px 16px;border-radius:12px;background:rgba(94,230,200,.10);border:1px solid rgba(94,230,200,.45);color:var(--ink)}
+.smd .upd .t{flex:1}
+.smd .upd .t div{color:var(--muted);font-size:13px}
+.smd .bar{height:4px;background:var(--line);border-radius:4px;margin-top:6px;overflow:hidden}
+.smd .bar i{display:block;height:100%;background:var(--accent)}

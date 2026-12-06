@@ -8,22 +8,46 @@ const I = require('./ui/issues');
 /* Auto-update from GitHub releases (chrisgribbs/site-monitor). */
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch (e) { /* not packaged */ }
-let updateInfo = { status: 'idle', version: null, error: null };
+let updateInfo = { status: 'idle' };
+const RELEASES = 'https://github.com/chrisgribbs/site-monitor/releases/latest';
+const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+
+/* Portable copy can't install updates, so just tell the user a new installer is out. */
+async function checkPortable() {
+  updateInfo = { ...updateInfo, status: 'checking' }; send();
+  try {
+    const r = await fetch('https://api.github.com/repos/chrisgribbs/site-monitor/releases/latest', { headers: { 'User-Agent': 'SiteMonitor', Accept: 'application/vnd.github+json' } });
+    const j = await r.json();
+    const v = String(j.tag_name || '').replace(/^v/, '');
+    updateInfo = v && newer(v, app.getVersion()) ? { status: 'portable-available', version: v, url: RELEASES, checkedAt: Date.now() } : { status: 'current', checkedAt: Date.now() };
+    if (updateInfo.status === 'portable-available') notify('Site Monitor update available', `Version ${v} is out. Download the installer to update.`);
+  } catch (e) { updateInfo = { status: 'error', error: 'Could not reach GitHub to check for updates', checkedAt: Date.now() }; }
+  send();
+}
+
+function checkForUpdates() {
+  if (!app.isPackaged) { updateInfo = { status: 'dev', checkedAt: Date.now() }; send(); return; }
+  if (process.env.PORTABLE_EXECUTABLE_FILE || !autoUpdater) return checkPortable();
+  if (updateInfo.status === 'downloading' || updateInfo.status === 'ready') { send(); return; }
+  updateInfo = { ...updateInfo, status: 'checking' }; send();
+  autoUpdater.checkForUpdates().catch(e => { updateInfo = { status: 'error', error: String(e && e.message || e).slice(0, 200), checkedAt: Date.now() }; send(); });
+}
+
 function setupUpdates() {
-  if (!autoUpdater || !app.isPackaged) return;
-  if (process.env.PORTABLE_EXECUTABLE_FILE) { updateInfo = { status: 'portable' }; return; } // portable build: updates come from the installer version
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on('update-available', i => { updateInfo = { status: 'downloading', version: i.version }; send(); });
-  autoUpdater.on('update-not-available', () => { updateInfo = { status: 'current', version: null }; send(); });
-  autoUpdater.on('update-downloaded', i => {
-    updateInfo = { status: 'ready', version: i.version }; send();
-    notify('Site Monitor update ready', `Version ${i.version} installs when you restart the app.`);
-  });
-  autoUpdater.on('error', e => { updateInfo = { status: 'error', error: String(e && e.message || e).slice(0, 200) }; send(); });
-  const check = () => autoUpdater.checkForUpdates().catch(() => {});
-  check();
-  setInterval(check, 6 * 60 * 60 * 1000);
+  if (autoUpdater && app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE) {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.on('update-available', i => { updateInfo = { status: 'downloading', version: i.version, percent: 0 }; send(); });
+    autoUpdater.on('download-progress', p => { if (updateInfo.status === 'downloading') { updateInfo.percent = Math.round(p.percent || 0); send(); } });
+    autoUpdater.on('update-not-available', () => { updateInfo = { status: 'current', checkedAt: Date.now() }; send(); });
+    autoUpdater.on('update-downloaded', i => {
+      updateInfo = { status: 'ready', version: i.version }; send();
+      notify('Site Monitor update ready', `Version ${i.version} is ready. Open Site Monitor and click Restart now.`);
+    });
+    autoUpdater.on('error', e => { updateInfo = { status: 'error', error: String(e && e.message || e).slice(0, 200), checkedAt: Date.now() }; send(); });
+  }
+  checkForUpdates();
+  setInterval(checkForUpdates, 6 * 60 * 60 * 1000);
 }
 
 app.setAppUserModelId('au.evolation.sitemonitor');
@@ -124,9 +148,12 @@ async function checkSite(site, opts = {}) {
     st.history.push({ t: now, ms: p.ms, up: p.up });
     if (st.history.length > HISTORY_MAX) st.history.splice(0, st.history.length - HISTORY_MAX);
     if (prev !== st.status) {
+      const downSince = st.since;
       st.since = now;
+      if (prev === 'down' && st.status === 'up') st.lastRecovery = { t: now, downFor: downSince ? now - downSince : null };
+      if (st.status === 'down' && win && !win.isDestroyed()) { try { win.flashFrame(true); } catch (e) {} }
       if (prev === 'up' && st.status === 'down') { st.events.unshift({ t: now, type: 'down', detail: p.error }); notify(`${site.name} is DOWN`, `${site.domain} – ${p.error || 'no response'}`); }
-      if (prev === 'down' && st.status === 'up') { st.events.unshift({ t: now, type: 'up' }); notify(`${site.name} is back up`, `${site.domain} responded in ${p.ms} ms`); }
+      if (prev === 'down' && st.status === 'up') { st.events.unshift({ t: now, type: 'up', downFor: st.lastRecovery && st.lastRecovery.downFor }); notify(`${site.name} is back up`, `${site.domain} responded in ${p.ms} ms`); }
       st.events = st.events.slice(0, 20);
     }
 
@@ -216,6 +243,7 @@ function siteSnap(s) {
     events: (st.events || []).slice(0, 5),
     robot: st.robot || null,
     nokey: !!st.nokey, reportError: st.reportError || null, reportAt: st.reportAt || null,
+    lastRecovery: st.lastRecovery || null,
     wp: d ? { version: d.wordpress && d.wordpress.version, php: d.php, wordfence: !!d.wordfence_active, lastChecked: d.last_checked,
       adminUrl: typeof d.admin_url === 'string' && /^https:\/\//.test(d.admin_url) ? d.admin_url : null,
       plugins: (d.plugins || []).length, activePlugins: (d.plugins || []).filter(p => p.active).length,
@@ -262,6 +290,7 @@ function createWindow(show) {
   win.loadFile(path.join(__dirname, 'ui', 'index.html'));
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', e => e.preventDefault());
+  win.on('focus', () => { try { win.flashFrame(false); } catch (e) {} });
   win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } });
   if (show) win.once('ready-to-show', () => win.show());
 }
@@ -270,6 +299,29 @@ function showWindow() { if (!win || win.isDestroyed()) createWindow(true); else 
 /* ---------- IPC ---------- */
 ipcMain.handle('get', () => publicState());
 ipcMain.handle('install-update', () => { if (autoUpdater && updateInfo.status === 'ready') { quitting = true; autoUpdater.quitAndInstall(true, true); } });
+ipcMain.handle('check-updates', () => { checkForUpdates(); return true; });
+ipcMain.handle('open-releases', () => shell.openExternal(RELEASES));
+/* Test a reporter key from Settings. Empty key = test the saved one. */
+ipcMain.handle('test-key', async (e, domain, key) => {
+  const clean = String(domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(clean)) return { ok: false, text: 'Enter a domain like example.com first.' };
+  const saved = (cfg.sites.find(s => s.domain === clean) || {}).key;
+  const k = String(key || '').trim() || saved;
+  if (!k) return { ok: false, text: 'No key entered. Copy it from Tools → Site Status Reporter in WordPress.' };
+  const rep = await M.getReport(clean, k);
+  if (!rep.data) return { ok: false, text: rep.error || 'No answer from the site.' };
+  const d = rep.data, u = (d.wordpress && d.wordpress.update ? 1 : 0) + (d.plugins || []).filter(p => p.update).length + (d.themes || []).filter(t => t.update).length;
+  return { ok: true, text: `Connected · WordPress ${d.wordpress && d.wordpress.version} · ${(d.plugins || []).length} plugins · ${u ? u + ' update' + (u > 1 ? 's' : '') + ' waiting' : 'all up to date'}${d.reporter ? ' · plugin ' + d.reporter : ''}` };
+});
+ipcMain.handle('test-uptime', async (e, key) => {
+  const k = String(key || '').trim() || cfg.uptimeKey;
+  if (!k) return { ok: false, text: 'No key entered.' };
+  const r = await M.uptimeRobot(k);
+  if (!r || r.error) return { ok: false, text: 'Not accepted: ' + ((r && r.error) || 'no answer') };
+  const doms = r.monitors.map(m => { try { return new URL(m.url).hostname.replace(/^www\./, ''); } catch (err) { return ''; } });
+  const matched = cfg.sites.filter(s => doms.includes(s.domain)).length;
+  return { ok: true, text: `Connected · ${r.monitors.length} monitor${r.monitors.length === 1 ? '' : 's'} · ${matched} of ${cfg.sites.length} of your sites matched` };
+});
 ipcMain.handle('check-now', () => { cycle({ full: true }); return true; });
 ipcMain.handle('check-site', (e, domain) => { checkOne(String(domain)); return true; });
 ipcMain.handle('set-issue', (e, domain, id, status) => {
@@ -319,6 +371,7 @@ app.whenReady().then(() => {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Site Monitor', click: showWindow },
     { label: 'Check now', click: () => cycle({ full: true }) },
+    { label: 'Check for updates', click: () => { showWindow(); checkForUpdates(); } },
     { type: 'separator' },
     { label: 'Quit', click: () => { quitting = true; app.quit(); } }
   ]));
