@@ -151,6 +151,7 @@
       if (st === 'ignored') btns = `<button data-act="open" data-issue="${esc(i.id)}">Restore</button>`;
       else btns = `<button class="primary" data-act="resolved" data-issue="${esc(i.id)}" ${s.busy ? 'disabled' : ''}>${st === 'reopened' ? 'I\'ve fixed it – check again' : 'Mark as resolved'}</button>
         <button data-act="ignored" data-issue="${esc(i.id)}">Ignore</button>`;
+      btns += `<button data-act="check" ${s.busy ? 'disabled' : ''} title="Run this site's checks again now">${s.busy ? 'Checking…' : 'Check again'}</button>`;
     }
     return `<article class="icard" style="border-top:3px solid ${col}">
       <div class="ihead"><span class="chip" style="color:${col};background:${bg}">${esc(sevName)}</span>${chip}</div>
