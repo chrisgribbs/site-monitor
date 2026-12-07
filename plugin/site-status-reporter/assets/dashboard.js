@@ -129,15 +129,15 @@
           <span class="go">View fixes →</span></div>`
       : `<div class="isum ok-sum"><div class="good">✓ No issues found${g.ignored.length ? ` · ${g.ignored.length} ignored` : ''}</div><span class="go">Details →</span></div>`;
     const updLine = s.wp ? `<div class="note">WordPress ${esc(s.wp.version)} · PHP ${esc(s.wp.php)} · ${s.wp.plugins} plugins · ${s.wp.updates.length ? `<span style="color:#F5B94A">${s.wp.updates.length} update${s.wp.updates.length > 1 ? 's' : ''} waiting</span>` : 'up to date'}</div>` : '';
-    return `<article class="card clickable ${s.status === 'down' ? 'down' : ''}" data-open="${host(s.domain)}" tabindex="0" aria-label="Open ${esc(s.name)}">
-      <div class="top"><div><div class="name">${esc(s.name)}</div><div class="dom"><a href="https://${host(s.domain)}" target="_blank" rel="noopener">${esc(s.domain)}</a></div></div>${pill(s)}</div>
+    return `<article class="card clickable ${s.status === 'down' ? 'down' : ''}" data-open="${host(s.domain)}" tabindex="0" aria-label="Open ${esc(s.name)}"${dragOn ? ' draggable="true"' : ''}>
+      <div class="top"><div><div class="name">${esc(s.name)}</div><div class="dom"><a href="https://${host(s.domain)}" target="_blank" rel="noopener" draggable="false">${esc(s.domain)}</a></div></div><div style="display:flex;gap:8px;align-items:center">${pill(s)}${dragOn ? '<span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span>' : ''}</div></div>
       ${overview(s)}${updLine}${summary}
       <div class="foot"><span>${s.busy ? 'Checking now…' : 'Checked ' + esc(ago(s.checkedAt))}</span><a href="${esc(wpLink(s, 'updates')[0])}" target="_blank" rel="noopener">Open WordPress updates →</a></div>
     </article>`;
   }
 
   /* ---------- issue card ---------- */
-  let askOn = false;
+  let askOn = false, dragOn = false;
   function issueCard(s, i, can) {
     const [sevName, col, bg] = SEV[i.sev];
     const st = i.state && i.state.status;
@@ -206,7 +206,7 @@
       [`${up}<small> / ${sites.length}</small>`, 'Sites up', known.length && up < known.length ? '#FF6B6B' : '#3DD68C'],
       [avg != null ? `${avg}<small> ms</small>` : '—', 'Avg response', speedColor(avg)],
       [String(issues), 'Issues to fix', issues ? '#F5B94A' : '#3DD68C'],
-      [connected.length ? `${upd}${connected.length < sites.length ? `<small> · ${connected.length}/${sites.length} connected</small>` : ''}` : '—', connected.length ? 'Updates waiting' : 'Updates · not connected', !connected.length ? '#8B97A6' : upd ? '#F5B94A' : '#3DD68C'],
+      [connected.length ? String(upd) : '—', connected.length ? (connected.length < sites.length ? `Updates waiting · ${connected.length} of ${sites.length} sites connected` : 'Updates waiting') : 'Updates · no sites connected', !connected.length ? '#8B97A6' : upd ? '#F5B94A' : '#3DD68C'],
       [avgScore != null ? `${avgScore}<small> / 100</small>` : '—', 'Avg security score', avgScore == null ? '#E6EAF0' : avgScore >= 80 ? '#3DD68C' : avgScore >= 65 ? '#F5B94A' : '#FF6B6B'],
       [minSsl != null ? `${minSsl}<small> days</small>` : '—', 'Soonest SSL expiry', minSsl != null && minSsl <= 14 ? '#FF6B6B' : '#E6EAF0']
     ];
@@ -217,15 +217,16 @@
              onCheckSite(domain), onSetIssue(domain, id, status) }  – without handlers the view is read-only */
   function render(root, snap, opts = {}) {
     root._sm = { snap, opts };
+    if (root._dragging) { root._pending = true; return; } // redraw after the drop
     bind(root);
     const sites = (snap && snap.sites) || [];
     const sel = root.dataset.sel ? sites.find(s => s.domain === root.dataset.sel) : null;
     if (root.dataset.sel && !sel) delete root.dataset.sel;
     const can = !!(opts.onSetIssue && opts.onCheckSite);
     askOn = !!opts.onAskAI;
+    dragOn = !!opts.onReorder;
     const down = sites.filter(s => s.status === 'down');
     const notices = (opts.notices || []).slice();
-    const ordered = down.concat(sites.filter(s => s.status !== 'down'));
     const downHtml = down.map(s => `<div class="downalert" data-open="${host(s.domain)}" role="alert" tabindex="0">
         <span class="dot"></span><div style="flex:1"><b>${esc(s.name)} is DOWN</b> · ${esc(s.domain)}<div class="dsub">${s.since ? `Down for ${esc(dur(Date.now() - s.since))}, since ${esc(hm(s.since))}` : 'Not responding'} · ${esc(s.error || 'No response')}</div></div><span class="go">View →</span></div>`).join('');
     const recovered = sites.filter(s => s.status === 'up' && s.lastRecovery && Date.now() - s.lastRecovery.t < 3600000)
@@ -242,7 +243,7 @@
       ${opts.topHtml || ''}${downHtml}${recovered}
       ${notices.map(n => `<div class="alert ${n.kind === 'bad' ? '' : 'info'}" role="alert">${esc(n.text)}</div>`).join('')}
       ${sel ? detail(sel, can) : `${tiles(sites)}
-      ${sites.length ? `<section class="grid">${ordered.map(card).join('')}</section>` : `<div class="empty">No sites yet. Add them in Settings.</div>`}`}
+      ${sites.length ? `<section class="grid">${sites.map(card).join('')}</section>` : `<div class="empty">No sites yet. Add them in Settings.</div>`}`}
     </div>`;
     const ds = root.querySelectorAll('details');
     if (wasSel === (sel && sel.domain) && hadDetails === ds.length) ds.forEach((d, n) => { d.open = openKeys.has('o' + n); });
@@ -271,6 +272,38 @@
       const c = t.closest('[data-open]');
       if (c) { root.dataset.sel = c.dataset.open; rerender(); }
     });
+    /* drag to reorder overview cards */
+    root.addEventListener('dragstart', e => {
+      const c = e.target.closest && e.target.closest('.grid > [data-open][draggable]');
+      if (!c) return;
+      root._dragging = c; c.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', c.dataset.open); } catch (err) {}
+    });
+    root.addEventListener('dragover', e => {
+      const d = root._dragging; if (!d) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      const t = e.target.closest && e.target.closest('.grid > [data-open]');
+      if (!t || t === d) return;
+      const r = t.getBoundingClientRect();
+      const after = (e.clientX - r.left) / r.width + (e.clientY - r.top) / r.height > 1;
+      if (after ? t.nextElementSibling !== d : t.previousElementSibling !== d) t.parentNode.insertBefore(d, after ? t.nextElementSibling : t);
+    });
+    root.addEventListener('drop', e => { if (root._dragging) e.preventDefault(); });
+    root.addEventListener('dragend', () => {
+      const d = root._dragging; if (!d) return;
+      d.classList.remove('dragging');
+      root._dragging = null;
+      const order = [...root.querySelectorAll('.grid > [data-open]')].map(x => x.dataset.open);
+      const o = root._sm.opts, before = ((root._sm.snap && root._sm.snap.sites) || []).map(x => x.domain);
+      if (o.onReorder && order.join() !== before.join()) {
+        const by = Object.fromEntries(root._sm.snap.sites.map(x => [x.domain, x]));
+        root._sm.snap = { ...root._sm.snap, sites: order.map(dm => by[dm]).filter(Boolean) };
+        o.onReorder(order);
+      }
+      if (root._pending || o.onReorder) { root._pending = false; rerender(); }
+    });
+
     root.addEventListener('keydown', e => {
       if (e.key === 'Enter' && e.target.matches('[data-open]')) { root.dataset.sel = e.target.dataset.open; rerender(); }
     });

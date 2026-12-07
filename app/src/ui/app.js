@@ -50,6 +50,7 @@ function draw(ps) {
     onCheckSite: d => window.sm.checkSite(d),
     onSetIssue: (d, id, status) => window.sm.setIssue(d, id, status).then(draw),
     onAskAI: (d, id) => openAsk(d, id),
+    onReorder: order => window.sm.reorder(order),
     topHtml: updateBanner(ps.update),
     actionsHtml: `<div class="actions"><button id="checkBtn" ${ps.running ? 'disabled' : ''}>${ps.running ? 'Checking…' : 'Check now'}</button><button id="setBtn">Settings</button></div>`
   });

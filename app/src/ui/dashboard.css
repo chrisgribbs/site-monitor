@@ -107,3 +107,7 @@
 .smd .bar i{display:block;height:100%;background:var(--accent)}
 .smd button.ask{border-color:rgba(167,139,250,.5);color:#C4B5FD;background:rgba(167,139,250,.08)}
 .smd button.ask:hover{border-color:#A78BFA}
+.smd .grip{color:var(--muted);font-size:18px;line-height:1;cursor:grab;padding:2px 4px;border-radius:6px;opacity:.55}
+.smd .card:hover .grip{opacity:1;background:var(--panel2)}
+.smd .card[draggable]{user-select:none}
+.smd .card.dragging{opacity:.45;border-style:dashed;border-color:var(--accent)}

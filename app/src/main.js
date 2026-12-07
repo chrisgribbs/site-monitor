@@ -365,6 +365,14 @@ ipcMain.handle('ai-ask', async (e, domain, issueId, messages) => {
 });
 ipcMain.handle('test-whatsapp', (e, phone, key) => AL.whatsapp(phone, String(key || '').trim() || cfg.phone.waKey, '✅ Site Monitor test: WhatsApp alerts are working. You\'ll get a message here if one of your sites goes down.'));
 ipcMain.handle('test-ntfy', (e, topic) => AL.ntfy(String(topic || '').trim() || cfg.phone.ntfyTopic, 'Site Monitor test', 'Phone alerts are working. You will get a notification here if one of your sites goes down.', false));
+ipcMain.handle('reorder', (e, order) => {
+  if (!Array.isArray(order)) return publicState();
+  const pos = new Map(order.map((d, n) => [String(d), n]));
+  cfg.sites = cfg.sites.slice().sort((a, b) => (pos.has(a.domain) ? pos.get(a.domain) : 1e6) - (pos.has(b.domain) ? pos.get(b.domain) : 1e6));
+  saveCfg(); send();
+  if (cfg.hub) sync().then(send).catch(() => {}); // online view follows the same order
+  return publicState();
+});
 ipcMain.handle('check-now', () => { cycle({ full: true }); return true; });
 ipcMain.handle('check-site', (e, domain) => { checkOne(String(domain)); return true; });
 ipcMain.handle('set-issue', (e, domain, id, status) => {
