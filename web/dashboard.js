@@ -38,20 +38,41 @@
   }
 
   /* 24 h response-time sparkline with red ticks for failed checks */
+  /* Time label: "3:12 pm", or "Yesterday 9:40 pm" for an earlier day. */
+  function clock(t) {
+    const d = new Date(t), now = new Date();
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return time;
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    return (d.toDateString() === y.toDateString() ? 'Yesterday ' : d.toLocaleDateString([], { weekday: 'short' }) + ' ') + time;
+  }
+
   function spark(history) {
     const h = (history || []).filter(p => p[0] > Date.now() - 86400000);
     if (h.length < 2) return `<div class="note">Response-time history appears after a few checks.</div>`;
-    const W = 400, H = 46, t0 = Date.now() - 86400000;
-    const vals = h.filter(p => p[1] != null).map(p => p[1]);
+    const W = 400, H = 46, now = Date.now(), t0 = now - 86400000;
+    const ok = h.filter(p => p[1] != null);
+    const vals = ok.map(p => p[1]);
     const max = Math.max(500, ...vals) * 1.1;
     const X = t => ((t - t0) / 86400000 * W).toFixed(1), Y = v => (H - 2 - (v / max) * (H - 6)).toFixed(1);
-    const pts = h.filter(p => p[1] != null).map(p => `${X(p[0])},${Y(p[1])}`).join(' ');
-    const first = h.find(p => p[1] != null), last = [...h].reverse().find(p => p[1] != null);
+    const pts = ok.map(p => `${X(p[0])},${Y(p[1])}`).join(' ');
+    const first = ok[0], last = ok[ok.length - 1];
     const area = pts && first ? `<polygon points="${X(first[0])},${H} ${pts} ${X(last[0])},${H}" fill="#5EE6C8" opacity=".10"/>` : '';
     const downs = h.filter(p => !p[2]).map(p => `<rect x="${X(p[0])}" y="0" width="3" height="${H}" fill="#FF6B6B" opacity=".75"/>`).join('');
     const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
-    return `<div class="sparkwrap"><div class="k"><span>Last 24 h</span><span class="mono">avg ${avg ?? '—'} ms · peak ${vals.length ? Math.max(...vals) : '—'} ms</span></div>
-      <svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${area}<polyline points="${pts}" fill="none" stroke="#5EE6C8" stroke-width="1.6" vector-effect="non-scaling-stroke"/>${downs}</svg></div>`;
+    const peak = ok.reduce((m, p) => (!m || p[1] > m[1] ? p : m), null);
+    const fails = h.filter(p => !p[2]).length;
+    // hour marks every 6 hours, on the hour
+    const ticks = [];
+    const t = new Date(t0); t.setMinutes(0, 0, 0); t.setHours(t.getHours() + 1);
+    for (let x = t.getTime(); x < now - 3600000; x += 3600000) if (new Date(x).getHours() % 6 === 0) ticks.push(x);
+    const pct = x => ((x - t0) / 86400000 * 100).toFixed(2);
+    const axis = ticks.map(x => `<span style="left:${pct(x)}%">${esc(new Date(x).toLocaleTimeString([], { hour: 'numeric' }))}</span>`).join('') + '<span class="nowlbl" style="left:100%">now</span>';
+    const data = esc(JSON.stringify(h.map(p => [p[0], p[1], p[2]])));
+    return `<div class="sparkwrap" data-t0="${t0}" data-h="${data}"><div class="k"><span>Last 24 h${fails ? ` · <span style="color:#FF6B6B">${fails} failed check${fails > 1 ? 's' : ''}</span>` : ''}</span><span class="mono">avg ${avg ?? '—'} ms · peak ${peak ? peak[1] + ' ms at ' + esc(clock(peak[0])) : '—'}</span></div>
+      <div class="sparkplot"><svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${area}<polyline points="${pts}" fill="none" stroke="#5EE6C8" stroke-width="1.6" vector-effect="non-scaling-stroke"/>${downs}</svg>
+        <div class="sguide" hidden></div><div class="stip" hidden></div></div>
+      <div class="saxis">${axis}</div></div>`;
   }
 
   function pill(s) {
@@ -272,6 +293,31 @@
       const c = t.closest('[data-open]');
       if (c) { root.dataset.sel = c.dataset.open; rerender(); }
     });
+    /* chart hover: exact time and response for the nearest check */
+    root.addEventListener('mousemove', e => {
+      const plot = e.target.closest && e.target.closest('.sparkplot');
+      if (!plot) return;
+      const wrap = plot.parentNode;
+      if (!wrap._pts) { try { wrap._pts = JSON.parse(wrap.dataset.h); } catch (err) { wrap._pts = []; } }
+      const r = plot.getBoundingClientRect();
+      const frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      const t0 = +wrap.dataset.t0, at = t0 + frac * 86400000;
+      let best = null;
+      for (const p of wrap._pts) if (!best || Math.abs(p[0] - at) < Math.abs(best[0] - at)) best = p;
+      if (!best) return;
+      const x = (best[0] - t0) / 86400000 * r.width;
+      const tip = plot.querySelector('.stip'), guide = plot.querySelector('.sguide');
+      tip.innerHTML = `<b>${esc(clock(best[0]))}</b> · ${best[2] ? esc(best[1]) + ' ms' : '<span style="color:#FF6B6B">failed – no response</span>'}`;
+      tip.hidden = false; guide.hidden = false;
+      guide.style.left = x + 'px';
+      const w = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(0, x - w / 2), r.width - w) + 'px';
+    });
+    root.addEventListener('mouseout', e => {
+      const plot = e.target.closest && e.target.closest('.sparkplot');
+      if (plot && !plot.contains(e.relatedTarget)) { plot.querySelector('.stip').hidden = true; plot.querySelector('.sguide').hidden = true; }
+    });
+
     /* drag to reorder overview cards */
     root.addEventListener('dragstart', e => {
       const c = e.target.closest && e.target.closest('.grid > [data-open][draggable]');
